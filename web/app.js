@@ -309,9 +309,14 @@
         h("tbody", {}, r.funnels.map((f) => h("tr", {}, h("td", {}, h("b", { text: f.name })), h("td", { text: fmt(f.entered) }), h("td", { text: fmt(f.active) }), h("td", { class: "muted", text: Object.entries(f.exits).map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(" · ") || "—" })))))));
       const adsCard = r.ads.length ? h("div", { class: "card" }, h("h3", { text: "Ads" }), h("div", { class: "wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Source", "Spend", "Clicks", "Leads", "Cost per lead"].map((t) => h("th", { text: t })))),
         h("tbody", {}, r.ads.map((a) => h("tr", {}, h("td", {}, h("b", { text: a.source.replace(/_/g, " ") })), h("td", { text: `${a.currency || ""} ${fmt(a.spend)}` }), h("td", { text: fmt(a.clicks) }), h("td", { text: fmt(a.leads) }), h("td", { text: a.cost_per_lead === null ? "—" : `${a.currency || ""} ${a.cost_per_lead}` }))))))) : null;
-      el.replaceChildren(
+      el.replaceChildren(...[
         h("div", { class: "grid" }, tile("New leads", r.leads.total), tile("Deals won", r.deals.won, `${fmt(r.deals.open)} open`), tile("Paid", money(r.payments.paid_total), `${fmt(r.payments.paid)} payments`), tile("AI calls", r.calls.total), tile("Approvals waiting", r.approvals.pending, r.approvals.avg_hours_to_decide === null ? null : `decided in ${r.approvals.avg_hours_to_decide} h on average`)),
-        h("div", { class: "grid", style: "margin-top:16px" }, chart, srcCard), h("div", { style: "margin-top:16px" }, funnelCard), adsCard ? h("div", { style: "margin-top:16px" }, adsCard) : null);
+        h("div", { class: "grid", style: "margin-top:16px" }, chart, srcCard), h("div", { style: "margin-top:16px" }, funnelCard), adsCard ? h("div", { style: "margin-top:16px" }, adsCard) : null,
+        r.receivables && r.receivables.invoices ? h("div", { class: "card", style: "margin-top:16px" },
+          h("h3", { text: `Unpaid invoices · ${r.receivables.invoices}${r.receivables.overdue ? ` · ${r.receivables.overdue} overdue` : ""}` }),
+          h("div", { class: "wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Owed", "Waiting", ""].map((t) => h("th", { text: t })))),
+            h("tbody", {}, r.receivables.items.map((i) => h("tr", {}, h("td", { text: i.reference || i.order_id.slice(0, 8) }), h("td", { text: `${i.currency || ""} ${fmt(i.owed)}`.trim() }), h("td", { text: `${i.days_waiting} days` }),
+              h("td", {}, i.overdue ? h("span", { class: "badge r", text: "overdue" }) : null))))))) : null].filter(Boolean));
     },
 
     async requests(el) {

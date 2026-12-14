@@ -49,7 +49,9 @@ Paths the coach pack expects (Mindhood, prefix `mindhood/`): `registration-confi
 
 Paths the agency pack expects (The Coach Architect's own workspace, prefix `coach-architect/`): `first-touch`, `first-touch-followup`, `reply-alert`, `nurture-educate`, `nurture-reengage`, `call-booking`, `proposal-followup`, `setup-invoice`, `kickoff-checklist`, `go-live-note`, `review-request`, `referral-offer`.
 
-Paths the trading pack expects (Kemtech, prefix `kemtech/`) — prospecting: `company-research`, `outreach-draft`, `outreach-followup`, `meeting-booking`, `account-checkin`, `account-reengage`.
+Paths the trading pack expects (Kemtech, prefix `kemtech/`): prospecting `company-research`, `outreach-draft`, `outreach-followup`, `meeting-booking`, `account-checkin`, `account-reengage`; sales `rfq-received`, `quotation-send`, `quotation-followup`, `po-confirm`; orders `production-start`, `dispatch-notice`, `invoice-send`, `payment-reminder`, `payment-receipt`; account care `order-feedback`, `reorder-reminder`.
+
+Order payments: record them with `POST /keystone/w/<ws>/payments` including `order_id`; once paid payments cover the order amount, the platform moves the order to Paid itself (don't move it from Keystone too).
 
 B2B prospects: `POST /keystone/w/<ws>/prospects` with `{"company":{"name","website","country","industry"},"people":[{"full_name","email","phone","role"}],"funnel":"lead"}`. The company is matched by website domain or name (never doubled); people are matched by email/phone and linked to the company; the company enters Prospecting at Target (or `stage`). `outreach-draft` should create an approval (kind `email`) so Kemtech approves every first message before Keystone sends it; on approval Keystone sends and moves the company to `contacted`.
 

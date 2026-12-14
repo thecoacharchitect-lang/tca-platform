@@ -345,7 +345,9 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
   if (a === "payments" && !b && method === "POST") {
     if (c.token) return fail(403, "Payments are recorded from the payment provider");
     const r = await crm.recordPayment(await c.body());
-    return json({ item: r.payment, duplicate: r.duplicate }, r.duplicate ? 200 : 201);
+    let moved: Row | null = null;
+    if (!r.duplicate && r.payment.status === "paid" && r.payment.order_id) moved = await markOrderPaid(c, engine(), r.payment.order_id);
+    return json({ item: r.payment, duplicate: r.duplicate, moved }, r.duplicate ? 200 : 201);
   }
   const ent = ENTITIES[a];
   if (ent && c.token && ent.clientReadOnly && method !== "GET") return fail(403, "This is read-only here");
@@ -589,6 +591,25 @@ export async function overview(db: Db, now = new Date()): Promise<Row[]> {
     });
   }
   return out;
+}
+
+/**
+ * When an order is fully paid (all paid payments ≥ its amount, or any payment when it has no amount),
+ * its fulfilment funnel moves to the "paid" stage, so the receipt automation runs by itself.
+ */
+async function markOrderPaid(c: Ctx, engine: FunnelEngine, orderId: string): Promise<Row | null> {
+  const [order] = await c.db.select("orders", { workspace_id: c.wsId, id: orderId }, { limit: 1 });
+  if (!order) return null;
+  const paid = (await c.db.select("payments", { workspace_id: c.wsId, order_id: orderId, status: "paid" }, { limit: 500 })).reduce((t, p) => t + Number(p.amount ?? 0), 0);
+  if (order.amount !== null && order.amount !== undefined && paid + 0.005 < Number(order.amount)) return null;
+  const active = await c.db.select("funnel_memberships", { workspace_id: c.wsId, record_id: orderId, status: "active" }, { limit: 20 });
+  for (const m of active) {
+    const [stage] = await c.db.select("funnel_stages", { funnel_id: m.funnel_id, key: "paid" }, { limit: 1 });
+    if (stage && stage.id !== m.stage_id) {
+      try { return await engine.move(m.id, "paid"); } catch (err) { if (!(err instanceof ValidationError)) throw err; }
+    }
+  }
+  return null;
 }
 
 /** Deletes every workspace that is closing and past its deletion date (all its data goes with it). */

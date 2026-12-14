@@ -115,5 +115,23 @@ export async function report(db: Db, workspaceId: string, days = 30, now = new D
     approvals: { pending: approvals.filter((a) => a.status === "pending").length, decided: decided.length, avg_hours_to_decide: hours.length ? round(hours.reduce((a, b) => a + b, 0) / hours.length, 1) : null },
     ads: Object.values(ads),
     calls: { total: calls.length, outcomes },
+    receivables: await receivables(db, workspaceId, memberships, payments, now),
   };
+}
+
+/** Orders waiting at an "Invoiced" stage: how many, how much is still owed, and how many are past 30 days. */
+export async function receivables(db: Db, workspaceId: string, memberships: Row[], payments: Row[], now = new Date(), termsDays = 30): Promise<Row> {
+  const stages = await db.select("funnel_stages", { workspace_id: workspaceId, key: "invoiced" }, { limit: 50 });
+  const ids = new Set(stages.map((s) => s.id));
+  const waiting = memberships.filter((m) => m.status === "active" && ids.has(m.stage_id) && m.record_type === "order");
+  if (!waiting.length) return { invoices: 0, owed: 0, overdue: 0, items: [] };
+  const orders = await db.selectIn("orders", { workspace_id: workspaceId }, "id", waiting.map((m) => m.record_id));
+  const items = waiting.map((m) => {
+    const o = orders.find((x) => x.id === m.record_id) ?? {};
+    const paidSoFar = payments.filter((p) => p.order_id === m.record_id && p.status === "paid").reduce((t, p) => t + Number(p.amount ?? 0), 0);
+    const owed = Math.max(Number(o.amount ?? 0) - paidSoFar, 0);
+    const daysWaiting = Math.floor((now.getTime() - Date.parse(m.stage_entered_at)) / 864e5);
+    return { order_id: m.record_id, reference: o.reference ?? null, currency: o.currency ?? null, owed: round(owed, 2), days_waiting: daysWaiting, overdue: daysWaiting > termsDays };
+  }).sort((a, b) => b.days_waiting - a.days_waiting);
+  return { invoices: items.length, owed: round(items.reduce((t, i) => t + i.owed, 0), 2), overdue: items.filter((i) => i.overdue).length, items: items.slice(0, 20) };
 }

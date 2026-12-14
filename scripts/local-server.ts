@@ -65,6 +65,18 @@ async function seed() {
   for (const [name, website, country, people] of prospects) pm.push((await asKeystone(w, "POST", `/keystone/w/${kem}/prospects`, { company: { name, website, country, industry: "Chemicals" }, people: people.map(([full_name, email, role]) => ({ full_name, email, role })) })).body.membership);
   await asKeystone(w, "POST", `/keystone/w/${kem}/memberships/${pm[1].id}/move`, { stage: "meeting" });
   await asKeystone(w, "POST", `/keystone/w/${kem}/memberships/${pm[2].id}/move`, { stage: "researched" });
+  // Acme said yes: RFQ → PO → order → invoiced, part paid
+  await asKeystone(w, "POST", `/keystone/w/${kem}/memberships/${pm[0].id}/exit`, { event: "interested" });
+  const kd = (await asUser(w, "GET", `/api/w/${kem}/deals`)).body.items[0];
+  await asKeystone(w, "PATCH", `/keystone/w/${kem}/deals/${kd.id}`, { value: 18500, currency: "USD" });
+  const dm = (await asUser(w, "GET", `/api/w/${kem}/deals/${kd.id}/funnels`)).body.items.find((x: any) => x.status === "active");
+  await asKeystone(w, "POST", `/keystone/w/${kem}/memberships/${dm.membership_id ?? dm.id}/exit`, { event: "won" });
+  const ko = (await asUser(w, "GET", `/api/w/${kem}/orders`)).body.items[0];
+  await asKeystone(w, "PATCH", `/keystone/w/${kem}/orders/${ko.id}`, { reference: "KI-2026-014" });
+  const om = (await asUser(w, "GET", `/api/w/${kem}/orders/${ko.id}/funnels`)).body.items.find((x: any) => x.status === "active");
+  await asKeystone(w, "POST", `/keystone/w/${kem}/memberships/${om.membership_id ?? om.id}/move`, { stage: "dispatch" });
+  await asKeystone(w, "POST", `/keystone/w/${kem}/memberships/${om.membership_id ?? om.id}/move`, { stage: "invoiced" });
+  await asKeystone(w, "POST", `/keystone/w/${kem}/payments`, { amount: 5000, currency: "USD", status: "paid", order_id: ko.id, provider: "bank", provider_ref: "UTR-ADV-1" });
   for (const d of w.db.tables.get("dispatches") ?? []) if (d.status === "pending") Object.assign(d, { status: "failed", attempts: 4, last_error: "Keystone answered 503" });
   w.failSends.on = false;
 }

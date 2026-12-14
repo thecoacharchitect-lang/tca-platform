@@ -2,6 +2,14 @@
 
 Decisions and progress, newest first.
 
+## 2026-12-15 — Sprint 9: Kemtech sales + order operations
+- Trading pack complete: B2B sales (RFQ → Quotation → Negotiation → PO), Order fulfilment (Production → QC → Dispatch → Invoiced → Paid), Account care (feedback, 60-day reorder reminder); prospecting `interested` and nurture `buying_signal` lead into sales.
+- Export documents checklist at Dispatch (6 tasks); RFQ checklist; QC and production tasks.
+- Won deal → order carries the company; payments covering an order move it to Paid automatically.
+- Reports: unpaid invoices (owed, days waiting, overdue after 30 days). Fixed a stray "null" on the Reports page.
+- docs/KEMTECH_SETUP.md; Keystone brief lists all trading paths.
+- 83 tests.
+
 ## 2026-12-15 — Sprint 8: Kemtech prospecting (B2B)
 - Migration 0005: stage checklists, task origin (no doubles on retry), orders linked to companies, company domain + name lookups.
 - Stage checklists: entering a stage creates tasks linked to the record, with due times ({name} filled in). Meeting stage: agenda + price list prep.
