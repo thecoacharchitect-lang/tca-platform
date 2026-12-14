@@ -9,7 +9,13 @@ Setup (needs you, with step-by-step guidance at the time)
 6. Approve before any deployment.
 
 Decisions
-7. Kemtech scope — Sprints 8–9 assumptions (listed in those sprint notes).
+7. Kemtech scope — assumptions built in Sprints 8–9, to confirm with Ashish:
+   - Kemtech sells to companies (B2B), in India and abroad; prospects are found and researched by Keystone (AI) and every first email is approved by Kemtech before it goes.
+   - Outreach by email (LinkedIn/WhatsApp only if you open them); follow-up after 4 days; a quiet company is checked in again after 30 days.
+   - Sales: RFQ → quotation (follow-up after 3 days) → negotiation → purchase order.
+   - Orders: production/sourcing → quality check → dispatch (export documents checklist) → invoice (payment reminder after 30 days) → paid.
+   - Export documents: commercial invoice, packing list, certificate of origin, shipping bill, bill of lading / airway bill, insurance certificate.
+   - Reorder reminder 60 days after an order is paid.
 8. WhatsApp: travel-pack steps that send WhatsApp go through Keystone — confirm that's inside the current scope.
 9. Package prices and fair-use run limits (now: Starter 3,000 / Growth 10,000 / Scale 30,000 per month).
 10. Name for the client CRM/dashboard.

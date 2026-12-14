@@ -226,6 +226,7 @@ export class FunnelEngine {
 
   private async afterStageEntered(m: Row, funnel: Row, stage: Row, record: Row, _depth: number): Promise<void> {
     if (m.wait_due_at) await this.timers.schedule(this.workspaceId, m.id, stage.id, new Date(m.wait_due_at));
+    await this.checklist(m, funnel, stage, record);
     await this.dispatch("enter", m, funnel, stage, record, {});
   }
 
@@ -253,6 +254,32 @@ export class FunnelEngine {
     }
   }
 
+  /** Creates the stage's checklist tasks for this record (once per stage visit). */
+  private async checklist(m: Row, funnel: Row, stage: Row, record: Row): Promise<void> {
+    const items: Row[] = Array.isArray(stage.checklist) ? stage.checklist : [];
+    if (!items.length) return;
+    const name = RECORD_TABLES[funnel.record_type].label(record) ?? "";
+    const base = Date.parse(m.stage_entered_at);
+    let made = 0;
+    for (const [i, t] of items.entries()) {
+      try {
+        await this.db.insert("tasks", {
+          workspace_id: this.workspaceId,
+          title: String(t.title).replace(/\{name\}/g, name).slice(0, 300),
+          due_at: t.due_hours ? new Date(base + Number(t.due_hours) * 36e5).toISOString() : null,
+          status: "open",
+          related_type: funnel.record_type,
+          related_id: record.id,
+          origin: `checklist:${m.id}:${stage.id}:${m.stage_entered_at}:${i}`,
+        });
+        made++;
+      } catch (err) {
+        if (!(err instanceof DbError && err.status === 409)) throw err;
+      }
+    }
+    if (made) await this.log(funnel.record_type, record, "tasks.created", `${made} task${made > 1 ? "s" : ""} for ${stage.name}`, { stage: stage.key });
+  }
+
   /** The record a linked funnel should run on: the same one, or one created/found from it. */
   private async carryOver(fromType: string, record: Row, target: Row): Promise<string | null> {
     const to = target.record_type;
@@ -264,12 +291,18 @@ export class FunnelEngine {
       await this.log("deal", deal, "deal.created", `Deal opened from ${target.name}`);
       return deal.id;
     }
+    if (to === "deal" && fromType === "company") {
+      const [person] = await this.db.select("contacts", { workspace_id: this.workspaceId, company_id: record.id }, { order: { column: "created_at", ascending: true }, limit: 1 });
+      const deal = await this.db.insert("deals", { workspace_id: this.workspaceId, company_id: record.id, contact_id: person?.id ?? null, title: `${record.name} · ${target.name}`, stage: "new", status: "open" });
+      await this.log("deal", deal, "deal.created", `Deal opened from ${target.name}`);
+      return deal.id;
+    }
     if (to === "deal") return record.deal_id ?? null;
     if (to === "order" && fromType === "deal") {
       // Delivery and Operations both start from one won deal: they share one order.
       const [open] = await this.db.select("orders", { workspace_id: this.workspaceId, deal_id: record.id, status: "open" }, { limit: 1 });
       if (open) return open.id;
-      const order = await this.db.insert("orders", { workspace_id: this.workspaceId, contact_id: record.contact_id ?? null, deal_id: record.id, reference: null, amount: record.value ?? null, currency: record.currency ?? null, stage: "new", status: "open" });
+      const order = await this.db.insert("orders", { workspace_id: this.workspaceId, contact_id: record.contact_id ?? null, company_id: record.company_id ?? null, deal_id: record.id, reference: null, amount: record.value ?? null, currency: record.currency ?? null, stage: "new", status: "open" });
       await this.log("order", order, "order.created", `Order opened from deal ${record.title}`);
       return order.id;
     }

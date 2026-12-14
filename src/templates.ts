@@ -13,6 +13,8 @@ export interface StageDef {
   enter?: string;
   wait?: string;
   exit?: string;
+  /** Tasks created when a record enters this stage. {name} becomes the record's name. */
+  checklist?: { title: string; due_hours?: number }[];
 }
 
 export interface FunnelDef {
@@ -46,6 +48,13 @@ export function checkDef(def: unknown): FunnelDef {
     if (s?.wait_hours !== undefined && !(typeof s.wait_hours === "number" && s.wait_hours > 0 && s.wait_hours <= 24 * 90)) p.push(`stage ${s.key}: wait_hours must be between 0 and 2160`);
     for (const ev of ["enter", "wait", "exit"] as const) if (s?.[ev] !== undefined && !PATH.test(s[ev]!)) p.push(`stage ${s.key}: ${ev} path is not valid`);
     if (s?.wait && !s.wait_hours) p.push(`stage ${s.key}: a wait automation needs wait_hours`);
+    if (s?.checklist !== undefined) {
+      if (!Array.isArray(s.checklist) || s.checklist.length > 15) p.push(`stage ${s.key}: checklist must be a list of up to 15 items`);
+      else for (const t of s.checklist) {
+        if (!t || typeof t.title !== "string" || !t.title.trim() || t.title.length > 200) p.push(`stage ${s.key}: each checklist item needs a title (up to 200 characters)`);
+        if (t?.due_hours !== undefined && !(typeof t.due_hours === "number" && t.due_hours > 0 && t.due_hours <= 24 * 90)) p.push(`stage ${s.key}: due_hours must be between 0 and 2160`);
+      }
+    }
   }
   for (const l of d.links ?? []) {
     if (!KEY.test(l?.exit_event ?? "") || !KEY.test(l?.to ?? "")) p.push("each link needs exit_event and to");
@@ -71,7 +80,7 @@ export async function installFunnels(db: Db, workspace: Row, defs: FunnelDef[]):
     const f = await db.insert("funnels", { workspace_id: ws, key: d.key, name: d.name, record_type: d.record_type, kind: d.kind ?? "main", position: pos++ });
     ids.set(d.key, f.id);
     for (const [i, s] of d.stages.entries()) {
-      const st = await db.insert("funnel_stages", { workspace_id: ws, funnel_id: f.id, key: s.key, name: s.name, position: i, wait_hours: s.wait_hours ?? null });
+      const st = await db.insert("funnel_stages", { workspace_id: ws, funnel_id: f.id, key: s.key, name: s.name, position: i, wait_hours: s.wait_hours ?? null, checklist: (s.checklist ?? []).map((t) => ({ title: t.title.trim(), due_hours: t.due_hours ?? null })) });
       for (const ev of ["enter", "wait", "exit"] as const) {
         const path = s[ev];
         if (path) await db.insert("stage_automations", { workspace_id: ws, stage_id: st.id, event: ev, keystone_path: path.replace(/\{ws\}/g, workspace.slug), label: `${s.name} · ${ev}`, active: true });
@@ -272,6 +281,45 @@ export const PACKS: Record<string, { name: string; funnels: FunnelDef[] }> = {
         links: [{ exit_event: "complete", to: "retention" }],
       },
       retention("Retainer renewal"),
+    ],
+  },
+  trading: {
+    name: "Trading / export pack (B2B)",
+    funnels: [
+      {
+        key: "lead",
+        name: "Prospecting",
+        record_type: "company",
+        stages: [
+          { key: "target", name: "Target" },
+          { key: "researched", name: "Researched", enter: "{ws}/company-research" },
+          { key: "approach_drafted", name: "Approach drafted", enter: "{ws}/outreach-draft" },
+          { key: "contacted", name: "Contacted", wait_hours: 96, wait: "{ws}/outreach-followup" },
+          {
+            key: "meeting",
+            name: "Meeting",
+            enter: "{ws}/meeting-booking",
+            checklist: [
+              { title: "Send the meeting agenda to {name}", due_hours: 4 },
+              { title: "Prepare product list and prices for {name}", due_hours: 24 },
+            ],
+          },
+        ],
+        links: [
+          { exit_event: "not_now", to: "nurture" },
+        ],
+      },
+      {
+        key: "nurture",
+        name: "Account nurture",
+        record_type: "company",
+        kind: "nurture",
+        stages: [
+          { key: "cooling", name: "Cooling", wait_hours: 720, wait: "{ws}/account-checkin" },
+          { key: "reengage", name: "Re-engage", enter: "{ws}/account-reengage" },
+        ],
+        links: [],
+      },
     ],
   },
 };

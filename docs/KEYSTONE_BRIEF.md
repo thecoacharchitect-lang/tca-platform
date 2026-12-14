@@ -49,6 +49,10 @@ Paths the coach pack expects (Mindhood, prefix `mindhood/`): `registration-confi
 
 Paths the agency pack expects (The Coach Architect's own workspace, prefix `coach-architect/`): `first-touch`, `first-touch-followup`, `reply-alert`, `nurture-educate`, `nurture-reengage`, `call-booking`, `proposal-followup`, `setup-invoice`, `kickoff-checklist`, `go-live-note`, `review-request`, `referral-offer`.
 
+Paths the trading pack expects (Kemtech, prefix `kemtech/`) — prospecting: `company-research`, `outreach-draft`, `outreach-followup`, `meeting-booking`, `account-checkin`, `account-reengage`.
+
+B2B prospects: `POST /keystone/w/<ws>/prospects` with `{"company":{"name","website","country","industry"},"people":[{"full_name","email","phone","role"}],"funnel":"lead"}`. The company is matched by website domain or name (never doubled); people are matched by email/phone and linked to the company; the company enters Prospecting at Target (or `stage`). `outreach-draft` should create an approval (kind `email`) so Kemtech approves every first message before Keystone sends it; on approval Keystone sends and moves the company to `contacted`.
+
 For the ₹99 workshop: when Razorpay confirms payment, Keystone moves the person from Registered to Paid (`POST /keystone/w/<ws>/memberships/<id>/move` with `{"stage":"paid"}`) and records the payment (`POST /keystone/w/<ws>/payments`). After the session, attendees move to Attended; people who didn't join leave with the `no_show` event, which puts them into nurture.
 
 ## 3. Keystone writes into the CRM

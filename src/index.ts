@@ -293,6 +293,45 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
     return json({ contact: r.contact, merged: r.merged, membership, note }, r.merged ? 200 : 201);
   }
 
+  // ── B2B prospects (Keystone or agency): a company and its people, into a company funnel ──
+  if (a === "prospects" && !b && method === "POST") {
+    if (c.token) return fail(403, "Prospects come from automations or the agency");
+    const body = ((await c.body()) ?? {}) as Row;
+    const { company: companyIn, people = [], funnel = "lead", stage } = body;
+    if (!companyIn || typeof companyIn !== "object") throw new ValidationError(["company is required"]);
+    if (!Array.isArray(people) || people.length > 20) throw new ValidationError(["people must be a list of up to 20"]);
+    if (typeof funnel !== "string" || (stage !== undefined && typeof stage !== "string")) throw new ValidationError(["funnel and stage must be text"]);
+    const { company, merged } = await crm.upsertCompany(companyIn);
+    const contacts: Row[] = [];
+    const problems: string[] = [];
+    for (const [i, p] of people.entries()) {
+      try {
+        const { role: rawRole, ...person } = (p ?? {}) as Row;
+        const role = typeof rawRole === "string" ? rawRole.slice(0, 80) : undefined;
+        const r = await crm.upsertContact({ ...person, company_id: company.id, ...(role ? { custom: { ...(person.custom ?? {}), role } } : {}) });
+        if (!r.contact.company_id) await crm.update("contacts", r.contact.id, { company_id: company.id });
+        contacts.push(r.contact);
+      } catch (err) {
+        if (!(err instanceof ValidationError)) throw err;
+        problems.push(`person ${i + 1}: ${err.problems.join("; ")}`);
+      }
+    }
+    let membership: Row | null = null;
+    try {
+      membership = funnel ? await engine().enter(funnel, company.id, stage) : null;
+    } catch (err) {
+      if (!(err instanceof ValidationError)) throw err;
+      problems.push(err.problems.join("; "));
+    }
+    return json({ company, merged, contacts, membership, problems }, merged ? 200 : 201);
+  }
+
+  // ── Company people ──
+  if (a === "companies" && b && d === "contacts" && method === "GET") {
+    await crm.get("companies", b);
+    return json({ items: await c.db.select("contacts", { workspace_id: c.wsId, company_id: b }, { order: { column: "created_at", ascending: true }, limit: 200 }) });
+  }
+
   // ── Ad metrics (Keystone) and reports ──
   if (a === "metrics" && !b && method === "POST") {
     if (c.actor !== "automation" && c.token) return fail(403, "Metrics come from automations");

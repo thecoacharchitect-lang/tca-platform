@@ -83,6 +83,7 @@ export const ENTITIES: Record<string, Entity> = {
     stageField: "stage",
     fields: {
       contact_id: { type: "uuid" },
+      company_id: { type: "uuid" },
       deal_id: { type: "uuid" },
       reference: { type: "string", max: 100 },
       amount: { type: "number", min: 0 },

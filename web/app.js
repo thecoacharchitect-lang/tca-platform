@@ -100,9 +100,16 @@
     ["requests", "Change requests", "M12 5v14M5 12h14"],
     ["settings", "Telegram & settings", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M4 12h2M18 12h2M12 4v2M12 18v2"],
   ];
+  // People, companies and tasks share one menu item (the side panel stays one screen tall).
+  const PEOPLE = [["contacts", "People"], ["companies", "Companies"], ["tasks", "Tasks"]];
+  const menuKey = (v) => (PEOPLE.some(([k]) => k === v) ? "contacts" : v);
+  const peopleTabs = (cur) => h("div", { class: "row", role: "tablist", style: "margin-bottom:14px;flex-wrap:wrap" }, PEOPLE.map(([k, label]) =>
+    h("button", { class: `btn small${k === cur ? " primary" : ""}`, type: "button", role: "tab", "aria-selected": String(k === cur), onclick: () => k !== cur && go(k) }, label)));
+  const due = (t) => (t.due_at ? new Date(t.due_at) : null);
+
   function renderMenu(pending) {
     $("menu").replaceChildren(...MENU.map(([key, label, d]) =>
-      h("button", { class: `nav${S.view === key ? " on" : ""}`, type: "button", "aria-current": S.view === key ? "page" : null, onclick: () => go(key) },
+      h("button", { class: `nav${menuKey(S.view) === key ? " on" : ""}`, type: "button", "aria-current": menuKey(S.view) === key ? "page" : null, onclick: () => go(key) },
         h("span", { class: "chip" }, icon(d)), h("span", { class: "t", text: label }),
         key === "approvals" && pending ? h("span", { class: "badge t", text: String(pending) }) : null)));
   }
@@ -169,7 +176,36 @@
       };
       search.addEventListener("input", paint);
       paint();
-      el.replaceChildren(h("div", { class: "row" }, search), h("div", { class: "wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Name", "Email", "Phone", "Source", "Tags"].map((t) => h("th", { text: t })))), body)));
+      el.replaceChildren(peopleTabs("contacts"), h("div", { class: "row" }, search), h("div", { class: "wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Name", "Email", "Phone", "Source", "Tags"].map((t) => h("th", { text: t })))), body)));
+    },
+
+    async companies(el) {
+      $("title").textContent = "Companies";
+      const { items } = await wsApi("GET", "/companies?limit=200");
+      el.replaceChildren(peopleTabs("companies"), items.length
+        ? h("div", { class: "wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Company", "Website", "Country", "Industry"].map((t) => h("th", { text: t })))),
+          h("tbody", {}, items.map((c) => h("tr", { class: "click", tabindex: "0", onclick: () => companyDrawer(c.id), onkeydown: (e) => e.key === "Enter" && companyDrawer(c.id) },
+            h("td", {}, h("b", { text: c.name })), h("td", { text: c.website || "" }), h("td", { text: c.country || "" }), h("td", { text: c.industry || "" }))))))
+        : h("div", { class: "card" }, h("p", { class: "muted", text: "No companies yet. Prospects found by your automations appear here." })));
+    },
+
+    async tasks(el) {
+      $("title").textContent = "Tasks";
+      const { items } = await wsApi("GET", "/tasks?status=open&limit=200");
+      items.sort((x, y) => (due(x)?.getTime() ?? Infinity) - (due(y)?.getTime() ?? Infinity));
+      const now = Date.now();
+      el.replaceChildren(peopleTabs("tasks"), items.length
+        ? h("div", { class: "grid", style: "grid-template-columns:1fr" }, items.map((t) => {
+            const box = h("input", { type: "checkbox", "aria-label": `Done: ${t.title}` });
+            const row = h("label", { class: "card row", style: "gap:12px;align-items:center;cursor:pointer" }, box,
+              h("div", { style: "flex:1;min-width:0" }, h("div", { text: t.title }), h("div", { class: "muted", text: [t.related_type, due(t) ? `due ${when(t.due_at)}` : "no due date"].filter(Boolean).join(" · ") })),
+              due(t) && due(t).getTime() < now ? h("span", { class: "badge r", text: "overdue" }) : null);
+            box.addEventListener("change", async () => {
+              try { await wsApi("PATCH", `/tasks/${t.id}`, { status: "done" }); row.classList.add("fly"); setTimeout(() => row.remove(), 500); toast("Done"); } catch (err) { box.checked = false; toast(err.message); }
+            });
+            return row;
+          }))
+        : h("div", { class: "card" }, h("p", { class: "muted", text: "Nothing open. Tasks appear here when a record reaches a stage with a checklist (meetings, dispatch documents)." })));
     },
 
     async pipelines(el) {
@@ -389,6 +425,26 @@
       h("label", { class: "f" }, "CSV file", file), h("label", { class: "f" }, "Add a tag (optional)", tag), h("label", { class: "f" }, "Add everyone to a funnel (its first message goes to each person)", funnel),
       h("button", { class: "btn primary", type: "submit" }, "Import"), out);
     openDrawer(form);
+  }
+
+  async function companyDrawer(id) {
+    openDrawer(h("p", { class: "muted", text: "Loading…" }));
+    try {
+      const [{ item: c }, { items: people }, { items: fs }, { items: tasks }, { items: tl }] = await Promise.all([
+        wsApi("GET", `/companies/${id}`), wsApi("GET", `/companies/${id}/contacts`), wsApi("GET", `/companies/${id}/funnels`),
+        wsApi("GET", `/tasks?related_id=${id}&status=open&limit=50`), wsApi("GET", `/companies/${id}/timeline`)]);
+      openDrawer(
+        h("h2", { text: c.name }),
+        h("p", { class: "muted", text: [c.website, c.industry, c.country].filter(Boolean).join(" · ") }),
+        h("h3", { style: "margin-top:18px", text: "People" }),
+        people.length ? h("ul", {}, people.map((p) => h("li", {}, h("a", { href: "#", text: p.full_name, onclick: (e) => { e.preventDefault(); contactDrawer(p.id); } }), [p.custom?.role, p.email, p.phone].filter(Boolean).length ? ` · ${[p.custom?.role, p.email, p.phone].filter(Boolean).join(" · ")}` : ""))) : h("p", { class: "muted", text: "No people yet." }),
+        h("h3", { style: "margin-top:18px", text: "Funnels" }),
+        fs.length ? h("ul", {}, fs.map((m) => h("li", { text: `${m.funnel_name}: ${m.stage_name}${m.status === "exited" ? ` (left: ${String(m.exit_event).replace(/_/g, " ")})` : ""}` }))) : h("p", { class: "muted", text: "Not in a funnel." }),
+        h("h3", { style: "margin-top:18px", text: "Open tasks" }),
+        tasks.length ? h("ul", {}, tasks.map((t) => h("li", { text: `${t.title}${t.due_at ? ` · due ${when(t.due_at)}` : ""}` }))) : h("p", { class: "muted", text: "None." }),
+        h("h3", { style: "margin:18px 0 8px", text: "Timeline" }),
+        h("ul", { class: "tl" }, tl.map((a) => h("li", {}, h("div", { text: a.summary }), h("div", { class: "muted", text: `${when(a.occurred_at)} · ${a.actor}` })))));
+    } catch (err) { openDrawer(h("p", { text: err.message })); }
   }
 
   async function contactDrawer(id) {

@@ -2,6 +2,15 @@
 
 Decisions and progress, newest first.
 
+## 2026-12-15 — Sprint 8: Kemtech prospecting (B2B)
+- Migration 0005: stage checklists, task origin (no doubles on retry), orders linked to companies, company domain + name lookups.
+- Stage checklists: entering a stage creates tasks linked to the record, with due times ({name} filled in). Meeting stage: agenda + price list prep.
+- `POST /keystone/w/:ws/prospects`: company + people in one call, company matched by website domain or name, people linked with their role, company enters Prospecting.
+- Company → deal carry-over (first person at the company becomes the deal contact).
+- Trading pack, part 1: Prospecting (Target → Researched → Approach drafted → Contacted → Meeting) and Account nurture (30-day check-in).
+- Dashboard: Contacts now has People / Companies / Tasks tabs (side panel stays one screen); company drawer with people, funnels, open tasks, timeline; tasks can be ticked off.
+- 76 tests; 0001–0005 run twice on Postgres.
+
 ## 2026-12-15 — Sprint 7: Mindhood workspace + client zero
 - Contact import from CSV (owners and the agency): reads quotes/commas/line breaks, common headers (Name, Mobile, WhatsApp, Email, Tags), keeps other columns as extra details, matches known people by email/phone and fills gaps only, optional tag and funnel, 250 rows per call with the page looping, row-numbered problems, audited.
 - Coach pack: workshop no-show now goes to nurture.

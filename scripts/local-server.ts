@@ -54,9 +54,17 @@ async function seed() {
   await asKeystone(w, "POST", `/keystone/w/${ws}/activities`, { contact_id: ids[1], kind: "call.completed", summary: "AI call: wants Dubai in March", payload: { outcome: "interested", minutes: 4 } });
   await asAdmin(w, "POST", `/admin/workspaces/${kem}/members`, { user_id: "cccccccc-0000-4000-8000-000000000003", role: "owner" });
   w.failSends.on = true;
-  await asAdmin(w, "POST", `/admin/workspaces/${kem}/funnels`, { key: "prospecting", name: "Prospecting", record_type: "company", kind: "main", stages: [{ key: "target", name: "Target", enter: "kemtech/research" }, { key: "researched", name: "Researched" }, { key: "meeting", name: "Meeting" }] });
-  const co = (await asAdmin(w, "POST", `/admin/workspaces/${kem}/companies`, { name: "Acme Chemicals" })).body.item;
-  await asAdmin(w, "POST", `/admin/workspaces/${kem}/funnels/prospecting/enter`, { record_id: co.id });
+  await asAdmin(w, "POST", `/admin/workspaces/${kem}/funnels/install`, { pack: "trading" });
+  await asAdmin(w, "POST", `/admin/workspaces/${kem}/members`, { user_id: USER_ID, role: "owner" });
+  const prospects: [string, string, string, [string, string, string][]][] = [
+    ["Acme Chemicals", "acmechem.com", "USA", [["Daniel Ross", "daniel@acmechem.com", "Procurement manager"]]],
+    ["Gulf Polymers LLC", "gulfpolymers.ae", "UAE", [["Omar Haddad", "omar@gulfpolymers.ae", "Purchase head"], ["Lina Saleh", "lina@gulfpolymers.ae", "Logistics"]]],
+    ["Nordic Coatings AB", "nordiccoatings.se", "Sweden", [["Erik Lund", "erik@nordiccoatings.se", "Sourcing lead"]]],
+  ];
+  const pm: any[] = [];
+  for (const [name, website, country, people] of prospects) pm.push((await asKeystone(w, "POST", `/keystone/w/${kem}/prospects`, { company: { name, website, country, industry: "Chemicals" }, people: people.map(([full_name, email, role]) => ({ full_name, email, role })) })).body.membership);
+  await asKeystone(w, "POST", `/keystone/w/${kem}/memberships/${pm[1].id}/move`, { stage: "meeting" });
+  await asKeystone(w, "POST", `/keystone/w/${kem}/memberships/${pm[2].id}/move`, { stage: "researched" });
   for (const d of w.db.tables.get("dispatches") ?? []) if (d.status === "pending") Object.assign(d, { status: "failed", attempts: 4, last_error: "Keystone answered 503" });
   w.failSends.on = false;
 }

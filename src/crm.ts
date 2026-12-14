@@ -123,6 +123,23 @@ export class Crm {
     return this.mergeInto(existing, data);
   }
 
+  /** Adds a company, or returns the one with the same website domain or name. */
+  async upsertCompany(input: unknown): Promise<{ company: Row; merged: boolean }> {
+    const e = Crm.entity("companies");
+    const data = validate(e.fields, input);
+    const domain = companyDomain(data.website as string | undefined);
+    const all = await this.db.select("companies", { workspace_id: this.workspaceId }, { limit: 5000 });
+    const name = String(data.name).trim().toLowerCase();
+    const found = (domain && all.find((c) => companyDomain(c.website) === domain)) || all.find((c) => String(c.name).trim().toLowerCase() === name);
+    if (!found) return { company: await this.create("companies", input), merged: false };
+    const patch: Row = {};
+    for (const [k, v] of Object.entries(data)) {
+      if (k === "custom") { const m = { ...(v as Row), ...(found.custom ?? {}) }; if (JSON.stringify(m) !== JSON.stringify(found.custom ?? {})) patch.custom = m; }
+      else if (k !== "name" && (found[k] === null || found[k] === undefined || found[k] === "")) patch[k] = v;
+    }
+    return { company: Object.keys(patch).length ? await this.update("companies", found.id, patch) : found, merged: true };
+  }
+
   private async mergeInto(existing: Row, data: Record<string, unknown>): Promise<{ contact: Row; merged: boolean }> {
     const patch: Row = {};
     for (const [k, v] of Object.entries(data)) {
@@ -242,3 +259,10 @@ export class Crm {
 
 const singular = (name: string) => name.replace(/ies$/, "y").replace(/s$/, "");
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** "https://www.kemtech.in/about" → "kemtech.in" */
+export function companyDomain(website?: string | null): string | null {
+  if (!website) return null;
+  const m = String(website).trim().toLowerCase().match(/^(?:https?:\/\/)?(?:www\.)?([^/?#\s]+)/);
+  return m ? m[1] : null;
+}
