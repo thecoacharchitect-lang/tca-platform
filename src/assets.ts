@@ -1,0 +1,32 @@
+/** The dashboard and console pages, with strict security headers. */
+import { GENERATED } from "./assets.generated";
+
+export const ASSETS = GENERATED;
+
+export function pageHeaders(type: string, supabaseUrl: string): Record<string, string> {
+  let supabase = "";
+  try {
+    supabase = new URL(supabaseUrl).origin;
+  } catch {
+    /* not configured */
+  }
+  return {
+    "Content-Type": type,
+    "Cache-Control": "no-cache",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Content-Security-Policy": [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self' https://fonts.googleapis.com",
+      "font-src https://fonts.gstatic.com",
+      "img-src 'self' data:",
+      `connect-src 'self'${supabase ? ` ${supabase}` : ""}`,
+      "frame-ancestors 'none'",
+      "base-uri 'none'",
+      "form-action 'self'",
+    ].join("; "),
+  };
+}

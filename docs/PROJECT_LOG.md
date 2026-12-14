@@ -2,6 +2,31 @@
 
 Decisions and progress, newest first.
 
+## 2026-12-15 · Sprints 2, 3 and 4 built: funnel engine, client dashboard + Telegram bot, agency console (local only)
+
+**Done**
+- **Sprint 2, funnel engine.** Migration `0002_funnels_approvals.sql` (funnels, stages, stage automations, links, memberships, dispatches). Engine: enter, move and exit; on-enter / while-waiting / on-exit Keystone calls; exit events start linked funnels, carrying records over (contact → deal → one shared order → contact); loop guard (2 entries in 30 days); exact-time wait timers (one Durable Object alarm per waiting record, ignored if the record moved on). Keystone calls are stored with an idempotency key, signed, retried after 1, 5 and 30 minutes, then shown as failed. Travel and coach packs.
+- **Sprint 3, client dashboard + Telegram bot.** `/app` in the locked theme: glass curved side panel, journey cards with live counts, contacts with search, contact drawer with funnels, timeline and notes, pipeline boards with drag-and-drop and outcomes, approvals (approve / request changes / reject), change requests, Telegram linking. Sign-in by email link or Google through Supabase. Bot: one-time link codes, approvals with buttons, change notes by reply, Keystone alerts, daily summary at 19:00 IST (the only schedule).
+- **Sprint 4, agency console.** `/console`: workspaces with health, contacts, records in funnels, approvals, requests, failed calls and a fair-use meter (starter 3,000 / growth 10,000 / scale 30,000 Keystone calls a month; internal uncapped); failed calls with Send again; change requests to size and close; new workspace; invites by email; install pack; custom funnel by JSON.
+- **Checks:**
+  - 46 tests pass; typecheck clean; Worker bundles (137 KB) with the timer and queue bindings.
+  - Both migrations ran twice on Postgres 16. Access rules tested with simulated users: owners see only their funnels and can't change them; clients never see Keystone calls or Telegram codes; one active funnel entry per record; approvals decided once and their content locked; clients can't size their own requests or file them as someone else; viewers can't decide or move.
+  - Both pages opened in headless Chromium on a local preview with sample data, with no errors: journey, pipeline drag-and-drop, contact drawer, approve, console overview, workspace drawer, failed calls.
+- Fixed on the way: the strict content security policy blocked inline style attributes (bar widths were ignored), so styles are now applied through the DOM; "companys"; funnel card layout; a missing bracket in the console script.
+
+**Decisions**
+- Wait timers and retries live in the platform, event-driven (Durable Object alarms, Queue delays). No polling schedule.
+- Funnel design (funnels, stages, automations, links) is agency-only; clients move records and decide approvals.
+- Pages are served by the Worker with a strict content security policy; all server data is inserted as text, never as HTML.
+
+**Known limits**
+- The console shows members by user id, not name or email (Supabase doesn't expose emails to the platform's tables yet).
+- The agency overview counts by reading rows; fine for a few clients, to be replaced with database counts before many workspaces.
+- The dashboard's search filters the latest 200 contacts in the browser.
+
+**Waiting on Pankaj**
+- Private GitHub repo `tca-platform` (to push), a Supabase project, a Telegram bot for clients (BotFather), and approval before anything is deployed.
+
 ## 2026-12-15 · Sprint 1 built: workspaces and the CRM core (local only)
 
 **Done**
@@ -9,21 +34,8 @@ Decisions and progress, newest first.
 - Worker API for the client dashboard (`/api`), the agency console (`/admin`) and Keystone automations (`/keystone`, signed).
 - Contact dedupe by email and phone, merging only into empty fields; phone numbers normalised by the workspace's country.
 - Stage and status changes on deals and orders are written to the timeline of the record and its contact.
-- Checks: 21 tests pass, typecheck clean, Worker bundles (dry run). The migration ran on a local Postgres 16, twice, and the access rules were tested with simulated users:
-  - a member sees only their workspace; adding a record to another workspace is refused;
-  - a viewer can read but not add or delete;
-  - a second contact with the same email (any letter case) is refused;
-  - timeline entries cannot be edited;
-  - an agency admin sees every workspace; creating workspaces is only possible with the service key.
+- 21 tests; migration and access rules checked on a local Postgres 16.
 
 **Decisions**
-- Built on Keystone's stack (Cloudflare Workers + Supabase), as a separate Worker. Keystone keeps running the automations; this platform keeps the client records.
+- Built on Keystone's stack (Cloudflare Workers + Supabase), as a separate Worker. Keystone runs the automations; this platform keeps the client records.
 - Automations write as `actor = automation` and cannot delete records.
-
-**Waiting on Pankaj**
-- A private GitHub repo for this project (suggested name `tca-platform` under thecoacharchitect-lang), to push this code.
-- A Supabase project for the platform, or approval to add these tables to an existing one.
-- Approval before anything is deployed.
-
-**Next: Sprint 2 (18–24 Dec), the funnel engine**
-- Funnels, stages and record types; on-enter, while-waiting and on-exit automations that call Keystone; exit events that start the next funnel.

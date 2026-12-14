@@ -6,12 +6,14 @@
   "type": "module",
   "license": "UNLICENSED",
   "scripts": {
-    "test": "vitest run",
-    "typecheck": "tsc --noEmit",
-    "build:check": "wrangler deploy --dry-run --outdir dist --env staging"
+    "assets": "node scripts/build-assets.mjs",
+    "test": "node scripts/build-assets.mjs && vitest run",
+    "typecheck": "node scripts/build-assets.mjs && tsc --noEmit",
+    "build:check": "node scripts/build-assets.mjs && wrangler deploy --dry-run --outdir dist --env staging"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",
+    "@types/node": "^22.20.8",
     "typescript": "^5.9.3",
     "vitest": "^2.1.9",
     "wrangler": "^3.114.17"

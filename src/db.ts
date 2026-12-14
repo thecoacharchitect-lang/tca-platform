@@ -21,6 +21,10 @@ export interface Db {
   remove(table: string, workspaceId: string, id: string): Promise<boolean>;
   /** Case-insensitive email match inside a workspace. */
   findByEmail(table: string, workspaceId: string, email: string): Promise<Row | null>;
+  /** Rows whose `column` is one of `values` (at most 200), plus exact filters. */
+  selectIn(table: string, filters: Filters, column: string, values: string[]): Promise<Row[]>;
+  /** Updates rows matching all filters (e.g. id + status, so a stale update changes nothing). */
+  updateWhere(table: string, filters: Filters, patch: Row): Promise<Row[]>;
 }
 
 export class DbError extends Error {
@@ -120,6 +124,20 @@ export class PostgrestDb implements Db {
     const rows = await this.send("GET", this.endpoint(table, p));
     return rows[0] ?? null;
   }
+
+  async selectIn(table: string, filters: Filters, column: string, values: string[]): Promise<Row[]> {
+    if (!values.length) return [];
+    if (values.some((v) => !/^[A-Za-z0-9_-]+$/.test(v))) throw new DbError("Bad id in list", 400);
+    const p = PostgrestDb.filterParams(filters);
+    p.append(column, `in.(${values.slice(0, 200).join(",")})`);
+    p.set("select", "*");
+    return this.send("GET", this.endpoint(table, p));
+  }
+
+  async updateWhere(table: string, filters: Filters, patch: Row): Promise<Row[]> {
+    if (!Object.keys(filters).length) throw new DbError("Refusing an update without filters", 400);
+    return this.send("PATCH", this.endpoint(table, PostgrestDb.filterParams(filters)), patch, "return=representation");
+  }
 }
 
 /** In-memory database for tests. No row-level security: tests of access go through the route layer. */
@@ -149,6 +167,13 @@ export class MemoryDb implements Db {
     const now = new Date().toISOString();
     const stored: Row = { id: crypto.randomUUID(), created_at: now, ...row };
     if (table !== "activities" && table !== "workspace_members") stored.updated_at = now;
+    if (table === "activities" && !stored.occurred_at) stored.occurred_at = now;
+    if (table === "dispatches" && this.t(table).some((r) => r.idempotency_key === stored.idempotency_key)) {
+      throw new DbError("duplicate key value violates unique constraint", 409, "23505");
+    }
+    if (table === "funnel_memberships" && this.t(table).some((r) => r.funnel_id === stored.funnel_id && r.record_id === stored.record_id && r.status === "active" && (stored.status ?? "active") === "active")) {
+      throw new DbError("duplicate key value violates unique constraint", 409, "23505");
+    }
     if (table === "contacts") {
       const clash = this.t(table).find(
         (r) =>
@@ -182,5 +207,18 @@ export class MemoryDb implements Db {
       (r) => r.workspace_id === workspaceId && r.email && String(r.email).toLowerCase() === email.toLowerCase(),
     );
     return row ? { ...row } : null;
+  }
+
+  async selectIn(table: string, filters: Filters, column: string, values: string[]): Promise<Row[]> {
+    const set = new Set(values.map(String));
+    return this.t(table)
+      .filter((r) => MemoryDb.matches(r, filters) && set.has(String(r[column])))
+      .map((r) => ({ ...r }));
+  }
+
+  async updateWhere(table: string, filters: Filters, patch: Row): Promise<Row[]> {
+    const rows = this.t(table).filter((r) => MemoryDb.matches(r, filters));
+    for (const r of rows) Object.assign(r, patch);
+    return rows.map((r) => ({ ...r }));
   }
 }

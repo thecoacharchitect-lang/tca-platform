@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Coach Architect · Agency console</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/console/style.css">
+</head>
+<body>
+<div class="bg" aria-hidden="true">
+  <div class="blob a"></div><div class="blob b"></div>
+  <svg viewBox="0 0 1440 1000" preserveAspectRatio="none"><path d="M0 230 C 300 120, 520 420, 820 300 S 1300 120, 1440 260 L1440 0 L0 0 Z" fill="#E6DEFF"/><path d="M0 520 C 260 380, 480 640, 760 540 S 1200 360, 1440 470 L1440 560 C 1180 470, 980 700, 700 640 S 220 520, 0 650 Z" fill="#C9BBFF" opacity=".5"/><path d="M0 820 C 300 700, 600 960, 900 860 S 1300 720, 1440 800 L1440 1000 L0 1000 Z" fill="#CDEBFF" opacity=".8"/></svg>
+</div>
+
+<div id="login" class="login hidden">
+  <form id="loginForm" class="card">
+    <div class="eyebrow">The Coach Architect</div>
+    <h1>Agency console</h1>
+    <label class="f">Admin token<input id="tokenIn" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary" type="submit">Open console</button>
+    <p class="muted">The token stays in this browser tab only.</p>
+  </form>
+</div>
+
+<div id="shell" class="shell hidden">
+  <nav class="gnav" id="gnav" aria-label="Main">
+    <div class="glass" aria-hidden="true"></div>
+    <div class="brand">
+      <span class="chip"><svg width="20" height="20" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 29 10v12L16 29 3 22V10Z" fill="none" stroke="#6C4CF1" stroke-width="2.4"/><path d="M16 10v12M10 13l6-3 6 3" fill="none" stroke="#38BDF8" stroke-width="2.4"/></svg></span>
+      <b class="t">AGENCY CONSOLE</b>
+      <button class="chip" id="collapse" type="button" aria-label="Collapse side panel"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#5B4BB5" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M20 5v14M14 6l-6 6 6 6"/></svg></button>
+    </div>
+    <div class="sep"></div>
+    <div class="label t">MENU</div>
+    <div id="menu"></div>
+    <div class="foot">
+      <div class="sep"></div>
+      <button class="nav" id="signout" type="button"><span class="chip"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg></span><span class="t">Lock console</span></button>
+    </div>
+  </nav>
+  <main>
+    <div class="top"><div><div class="eyebrow">Agency console · Pankaj</div><h1 id="title">Clients</h1></div><div class="row" id="actions"></div></div>
+    <section id="view" aria-live="polite"></section>
+  </main>
+</div>
+<div id="drawer" class="drawer hidden" role="dialog" aria-modal="false"></div>
+<script src="/console/console.js"></script>
+</body>
+</html>

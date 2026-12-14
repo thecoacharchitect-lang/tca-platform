@@ -1,7 +1,8 @@
 # The Coach Architect platform Worker. Nothing here deploys by itself:
 # deploying needs Pankaj's approval and `wrangler deploy --env staging`.
-# Secrets (never in this file): SUPABASE_URL, SUPABASE_ANON_KEY,
-# SUPABASE_SERVICE_KEY, ADMIN_TOKEN, KEYSTONE_SHARED_SECRET.
+# Secrets (never in this file): SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_KEY,
+# ADMIN_TOKEN, KEYSTONE_URL, KEYSTONE_SHARED_SECRET, TELEGRAM_BOT_TOKEN,
+# TELEGRAM_BOT_USERNAME, TELEGRAM_WEBHOOK_SECRET, APP_URL.
 name = "tca-platform"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
@@ -9,7 +10,29 @@ compatibility_date = "2026-12-01"
 [env.staging]
 name = "tca-platform-staging"
 vars = { ENVIRONMENT = "staging" }
+triggers = { crons = ["30 13 * * *"] }   # 19:00 IST: Telegram daily summary (the only schedule)
+durable_objects = { bindings = [{ name = "FUNNEL_TIMER", class_name = "FunnelTimer" }] }
+[[env.staging.queues.producers]]
+binding = "DISPATCH_QUEUE"
+queue = "tca-dispatch-staging"
+[[env.staging.queues.consumers]]
+queue = "tca-dispatch-staging"
+max_batch_size = 10
+max_retries = 3
 
 [env.production]
 name = "tca-platform"
 vars = { ENVIRONMENT = "production" }
+triggers = { crons = ["30 13 * * *"] }
+durable_objects = { bindings = [{ name = "FUNNEL_TIMER", class_name = "FunnelTimer" }] }
+[[env.production.queues.producers]]
+binding = "DISPATCH_QUEUE"
+queue = "tca-dispatch"
+[[env.production.queues.consumers]]
+queue = "tca-dispatch"
+max_batch_size = 10
+max_retries = 3
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["FunnelTimer"]

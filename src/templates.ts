@@ -1,0 +1,229 @@
+/**
+ * Funnel definitions and the industry packs built from them. A definition is
+ * plain JSON, so custom funnels made for one client can be saved back as
+ * templates. Keystone paths use {ws} for the workspace slug.
+ */
+import type { Db, Row } from "./db";
+import { ValidationError } from "./schema";
+
+export interface StageDef {
+  key: string;
+  name: string;
+  wait_hours?: number;
+  enter?: string;
+  wait?: string;
+  exit?: string;
+}
+
+export interface FunnelDef {
+  key: string;
+  name: string;
+  record_type: "contact" | "company" | "deal" | "order" | "ticket";
+  kind?: "marketing" | "main" | "nurture" | "operations" | "support";
+  stages: StageDef[];
+  /** exit event → funnel key (and optional stage) it starts */
+  links?: { exit_event: string; to: string; to_stage?: string }[];
+}
+
+const KEY = /^[a-z][a-z0-9_]{1,40}$/;
+const PATH = /^[a-z0-9{][a-z0-9/_{}-]{1,80}$/;
+
+export function checkDef(def: unknown): FunnelDef {
+  const p: string[] = [];
+  const d = def as FunnelDef;
+  if (!d || typeof d !== "object") throw new ValidationError(["funnel must be an object"]);
+  if (!KEY.test(d.key ?? "")) p.push("key must be lower-case letters, numbers and _");
+  if (!d.name || typeof d.name !== "string") p.push("name is required");
+  if (!["contact", "company", "deal", "order", "ticket"].includes(d.record_type)) p.push("record_type must be contact, company, deal, order or ticket");
+  if (d.kind && !["marketing", "main", "nurture", "operations", "support"].includes(d.kind)) p.push("kind is not valid");
+  if (!Array.isArray(d.stages) || !d.stages.length || d.stages.length > 20) p.push("stages: 1 to 20 needed");
+  const seen = new Set<string>();
+  for (const [i, s] of (d.stages ?? []).entries()) {
+    if (!KEY.test(s?.key ?? "")) p.push(`stage ${i + 1}: key is not valid`);
+    if (seen.has(s?.key)) p.push(`stage ${s.key} appears twice`);
+    seen.add(s?.key);
+    if (!s?.name) p.push(`stage ${i + 1}: name is required`);
+    if (s?.wait_hours !== undefined && !(typeof s.wait_hours === "number" && s.wait_hours > 0 && s.wait_hours <= 24 * 90)) p.push(`stage ${s.key}: wait_hours must be between 0 and 2160`);
+    for (const ev of ["enter", "wait", "exit"] as const) if (s?.[ev] !== undefined && !PATH.test(s[ev]!)) p.push(`stage ${s.key}: ${ev} path is not valid`);
+    if (s?.wait && !s.wait_hours) p.push(`stage ${s.key}: a wait automation needs wait_hours`);
+  }
+  for (const l of d.links ?? []) {
+    if (!KEY.test(l?.exit_event ?? "") || !KEY.test(l?.to ?? "")) p.push("each link needs exit_event and to");
+  }
+  if (p.length) throw new ValidationError(p);
+  return d;
+}
+
+/** Creates funnels (skipping keys that already exist), then their links. */
+export async function installFunnels(db: Db, workspace: Row, defs: FunnelDef[]): Promise<{ created: string[]; skipped: string[]; links: number }> {
+  const ws = workspace.id;
+  const created: string[] = [];
+  const skipped: string[] = [];
+  defs.forEach(checkDef);
+  const existing = await db.select("funnels", { workspace_id: ws });
+  const ids = new Map<string, string>(existing.map((f) => [f.key, f.id]));
+  let pos = existing.length;
+  for (const d of defs) {
+    if (ids.has(d.key)) {
+      skipped.push(d.key);
+      continue;
+    }
+    const f = await db.insert("funnels", { workspace_id: ws, key: d.key, name: d.name, record_type: d.record_type, kind: d.kind ?? "main", position: pos++ });
+    ids.set(d.key, f.id);
+    for (const [i, s] of d.stages.entries()) {
+      const st = await db.insert("funnel_stages", { workspace_id: ws, funnel_id: f.id, key: s.key, name: s.name, position: i, wait_hours: s.wait_hours ?? null });
+      for (const ev of ["enter", "wait", "exit"] as const) {
+        const path = s[ev];
+        if (path) await db.insert("stage_automations", { workspace_id: ws, stage_id: st.id, event: ev, keystone_path: path.replace(/\{ws\}/g, workspace.slug), label: `${s.name} · ${ev}`, active: true });
+      }
+    }
+    created.push(d.key);
+  }
+  let links = 0;
+  for (const d of defs) {
+    if (!created.includes(d.key)) continue;
+    for (const l of d.links ?? []) {
+      const to = ids.get(l.to);
+      if (!to) throw new ValidationError([`${d.key}: linked funnel ${l.to} does not exist`]);
+      await db.insert("funnel_links", { workspace_id: ws, from_funnel_id: ids.get(d.key), exit_event: l.exit_event, to_funnel_id: to, to_stage_key: l.to_stage ?? null });
+      links++;
+    }
+  }
+  return { created, skipped, links };
+}
+
+const nurture: FunnelDef = {
+  key: "nurture",
+  name: "Lead nurture",
+  record_type: "contact",
+  kind: "nurture",
+  stages: [
+    { key: "cooling", name: "Cooling", wait_hours: 72, wait: "{ws}/nurture-educate" },
+    { key: "educate", name: "Educate", enter: "{ws}/nurture-educate", wait_hours: 168, wait: "{ws}/nurture-reengage" },
+    { key: "reengage", name: "Re-engage", enter: "{ws}/nurture-reengage" },
+  ],
+  links: [{ exit_event: "buying_signal", to: "sales" }],
+};
+
+const retention = (name = "Retention"): FunnelDef => ({
+  key: "retention",
+  name,
+  record_type: "contact",
+  kind: "main",
+  stages: [
+    { key: "review", name: "Review", enter: "{ws}/review-request" },
+    { key: "referral", name: "Referral", enter: "{ws}/referral-offer" },
+    { key: "repeat", name: "Repeat" },
+  ],
+  links: [{ exit_event: "repeat", to: "sales" }],
+});
+
+export const PACKS: Record<string, { name: string; funnels: FunnelDef[] }> = {
+  travel: {
+    name: "Travel pack",
+    funnels: [
+      {
+        key: "lead",
+        name: "Lead",
+        record_type: "contact",
+        stages: [
+          { key: "captured", name: "Captured", enter: "{ws}/lead-welcome" },
+          { key: "engaged", name: "Engaged", wait_hours: 48, wait: "{ws}/ai-call-followup" },
+          { key: "qualified", name: "Qualified" },
+        ],
+        links: [
+          { exit_event: "qualified", to: "sales" },
+          { exit_event: "not_ready", to: "nurture" },
+        ],
+      },
+      nurture,
+      {
+        key: "sales",
+        name: "Sales",
+        record_type: "deal",
+        stages: [
+          { key: "enquiry", name: "Enquiry", enter: "{ws}/itinerary-draft" },
+          { key: "quote_sent", name: "Quote sent", enter: "{ws}/quote-send", wait_hours: 24, wait: "{ws}/quote-followup" },
+          { key: "booked", name: "Booked", enter: "{ws}/payment-link" },
+        ],
+        links: [
+          { exit_event: "won", to: "delivery" },
+          { exit_event: "won", to: "booking_fulfilment" },
+          { exit_event: "lost", to: "nurture" },
+        ],
+      },
+      {
+        key: "delivery",
+        name: "Delivery",
+        record_type: "order",
+        stages: [
+          { key: "paid", name: "Paid", enter: "{ws}/receipt-invoice" },
+          { key: "docs_ready", name: "Docs ready" },
+          { key: "trip_done", name: "Trip done" },
+        ],
+        links: [{ exit_event: "complete", to: "retention" }],
+      },
+      {
+        key: "booking_fulfilment",
+        name: "Booking fulfilment",
+        record_type: "order",
+        kind: "operations",
+        stages: [
+          { key: "booked", name: "Booked" },
+          { key: "vendor_confirmations", name: "Vendor confirmations", enter: "{ws}/vendor-request", wait_hours: 24, wait: "{ws}/vendor-reminder" },
+          { key: "visa_docs", name: "Visa / docs", enter: "{ws}/docs-checklist", wait_hours: 48, wait: "{ws}/docs-reminder" },
+          { key: "tickets_issued", name: "Tickets issued", enter: "{ws}/send-tickets" },
+          { key: "travelling", name: "Travelling", enter: "{ws}/bon-voyage" },
+          { key: "closed", name: "Closed" },
+        ],
+      },
+      retention(),
+    ],
+  },
+  coach: {
+    name: "Coach / trainer pack",
+    funnels: [
+      {
+        key: "lead",
+        name: "Workshop lead",
+        record_type: "contact",
+        stages: [
+          { key: "registered", name: "Registered", enter: "{ws}/registration-confirm" },
+          { key: "paid", name: "Paid", enter: "{ws}/zoom-link" },
+          { key: "attended", name: "Attended", enter: "{ws}/post-workshop" },
+        ],
+        links: [
+          { exit_event: "qualified", to: "sales" },
+          { exit_event: "not_ready", to: "nurture" },
+        ],
+      },
+      nurture,
+      {
+        key: "sales",
+        name: "High-ticket sales",
+        record_type: "deal",
+        stages: [
+          { key: "discovery_call", name: "Discovery call", enter: "{ws}/call-booking" },
+          { key: "proposal", name: "Proposal", wait_hours: 48, wait: "{ws}/proposal-followup" },
+          { key: "enrolled", name: "Enrolled", enter: "{ws}/payment-link" },
+        ],
+        links: [
+          { exit_event: "won", to: "delivery" },
+          { exit_event: "lost", to: "nurture" },
+        ],
+      },
+      {
+        key: "delivery",
+        name: "Program delivery",
+        record_type: "order",
+        stages: [
+          { key: "onboarding", name: "Onboarding", enter: "{ws}/program-welcome" },
+          { key: "in_program", name: "In program" },
+          { key: "completed", name: "Completed" },
+        ],
+        links: [{ exit_event: "complete", to: "retention" }],
+      },
+      retention("Renewal"),
+    ],
+  },
+};

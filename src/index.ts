@@ -1,14 +1,25 @@
 /**
  * The Coach Architect platform Worker.
  *
- *   /api/...       the client dashboard (a signed-in person's Supabase token; row-level security applies)
- *   /admin/...     the agency console (ADMIN_TOKEN; service key)
- *   /keystone/...  Keystone automations writing into a workspace (signed with KEYSTONE_SHARED_SECRET)
+ *   /app, /console      the client dashboard and the agency console (pages)
+ *   /api/...            the client dashboard API (a signed-in person's Supabase token; row-level security applies)
+ *   /admin/...          the agency console API (ADMIN_TOKEN; service key)
+ *   /keystone/...       Keystone automations writing into a workspace (signed with KEYSTONE_SHARED_SECRET)
+ *   /telegram/webhook   the client Telegram bot
  */
-import { bearer, looksLikeLiveJwt, safeEqual, verifyKeystone } from "./auth";
+import { bearer, jwtSub, looksLikeLiveJwt, safeEqual, verifyKeystone } from "./auth";
+import { Approvals, type Decision } from "./approvals";
+import { ASSETS, pageHeaders } from "./assets";
 import { Crm, NotFound, type Actor } from "./crm";
 import { DbError, PostgrestDb, type Db, type Row } from "./db";
+import { FunnelEngine, RECORD_TABLES, type WaitTimers } from "./funnels";
+import { KeystoneSender, Outbox, type RetryScheduler, type Sender } from "./outbox";
+import { DurableTimers, QueueRetries } from "./runtime";
 import { isUuid, validate, ValidationError, type Field } from "./schema";
+import { BotApi, TelegramBot, type TelegramApi } from "./telegram";
+import { checkDef, installFunnels, PACKS } from "./templates";
+
+export { FunnelTimer } from "./runtime";
 
 export interface Env {
   ENVIRONMENT: string;
@@ -16,29 +27,65 @@ export interface Env {
   SUPABASE_ANON_KEY: string;
   SUPABASE_SERVICE_KEY: string;
   ADMIN_TOKEN: string;
+  KEYSTONE_URL?: string;
   KEYSTONE_SHARED_SECRET?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_BOT_USERNAME?: string;
+  TELEGRAM_WEBHOOK_SECRET?: string;
+  APP_URL?: string;
+  DISPATCH_QUEUE?: Queue;
+  FUNNEL_TIMER?: DurableObjectNamespace;
 }
 
-/** Lets tests swap the database. */
+/** Lets tests swap the outside world. */
 export interface Deps {
   userDb(env: Env, token: string): Db;
   serviceDb(env: Env): Db;
+  sender(env: Env): Sender;
+  retries(env: Env): RetryScheduler;
+  timers(env: Env): WaitTimers;
+  telegram(env: Env): TelegramApi;
+  /** Asks Supabase who owns this token (verified), or null. */
+  authUser(env: Env, token: string): Promise<{ id: string; email?: string } | null>;
+  /** Invites a person by email (Supabase sends the email) and returns their user id. */
+  inviteUser(env: Env, email: string): Promise<string>;
 }
 
 const defaultDeps: Deps = {
   userDb: (env, token) => new PostgrestDb(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, token),
   serviceDb: (env) => new PostgrestDb(env.SUPABASE_URL, env.SUPABASE_SERVICE_KEY, env.SUPABASE_SERVICE_KEY),
+  sender: (env) => new KeystoneSender(env.KEYSTONE_URL ?? "", env.KEYSTONE_SHARED_SECRET ?? ""),
+  retries: (env) => new QueueRetries(env.DISPATCH_QUEUE),
+  timers: (env) => new DurableTimers(env.FUNNEL_TIMER),
+  telegram: (env) => new BotApi(env.TELEGRAM_BOT_TOKEN ?? ""),
+  async authUser(env, token) {
+    const res = await fetch(`${env.SUPABASE_URL.replace(/\/+$/, "")}/auth/v1/user`, { headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` } });
+    if (!res.ok) return null;
+    const u = (await res.json()) as Row;
+    return u?.id ? { id: u.id, email: u.email } : null;
+  },
+  async inviteUser(env, email) {
+    const res = await fetch(`${env.SUPABASE_URL.replace(/\/+$/, "")}/auth/v1/invite`, {
+      method: "POST",
+      headers: { apikey: env.SUPABASE_SERVICE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ email, data: {}, redirect_to: env.APP_URL ?? undefined }),
+    });
+    const u = (await res.json().catch(() => ({}))) as Row;
+    if (!res.ok || !u?.id) throw new ValidationError([`could not invite ${email}: ${u?.msg ?? u?.error_description ?? res.status}`]);
+    return u.id;
+  },
 };
 
-const SECURITY_HEADERS = {
+const API_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
   "Cache-Control": "no-store",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
 };
 
-const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: SECURITY_HEADERS });
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: API_HEADERS });
 const fail = (status: number, error: string, extra: Row = {}) => json({ error, ...extra }, status);
+const noContent = () => new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 
 const MAX_BODY = 256 * 1024;
 
@@ -59,6 +106,12 @@ function parseJson(text: string): unknown {
   }
 }
 
+const field = (body: unknown, name: string): string => {
+  const v = (body as Row | null)?.[name];
+  if (typeof v !== "string" || !v.trim()) throw new ValidationError([`${name} is required`]);
+  return v.trim();
+};
+
 const WORKSPACE_FIELDS: Record<string, Field> = {
   slug: { type: "string", required: true, max: 41 },
   name: { type: "string", required: true, max: 120 },
@@ -70,53 +123,273 @@ const WORKSPACE_FIELDS: Record<string, Field> = {
   brand: { type: "json" },
 };
 
+const ROLES = ["owner", "approver", "viewer", "builder", "account_manager"] as const;
+
 const MEMBER_FIELDS: Record<string, Field> = {
   user_id: { type: "uuid", required: true },
-  role: { type: "string", required: true, oneOf: ["owner", "approver", "viewer", "builder", "account_manager"] },
+  role: { type: "string", required: true, oneOf: ROLES },
   telegram_chat_id: { type: "string", max: 40 },
 };
 
-/** Routes under a workspace: shared by /api, /keystone and /admin. */
-async function workspaceRoute(crm: Crm, method: string, rest: string[], url: URL, body: () => Promise<unknown>, actor: Actor): Promise<Response> {
-  const [entity, id, sub] = rest;
-  if (!entity) {
-    if (method === "GET") return json({ workspace: await crm.workspace() });
+/** Keystone calls a month included in each plan; above it, usage is billed (see the blueprint). */
+export const FAIR_USE: Record<string, number | null> = { starter: 3000, growth: 10000, scale: 30000, internal: null };
+
+interface Ctx {
+  env: Env;
+  deps: Deps;
+  db: Db;
+  wsId: string;
+  actor: Actor;
+  userId: string | null;
+  url: URL;
+  method: string;
+  body: () => Promise<unknown>;
+  outbox: Outbox;
+  bot: TelegramBot;
+  token?: string;
+}
+
+function makeOutbox(env: Env, deps: Deps) {
+  return new Outbox(deps.serviceDb(env), deps.sender(env), deps.retries(env));
+}
+
+function makeBot(env: Env, deps: Deps, outbox: Outbox) {
+  return new TelegramBot(deps.serviceDb(env), deps.telegram(env), outbox, env.APP_URL ?? "");
+}
+
+/** Routes under one workspace, shared by /api, /admin and /keystone. */
+async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
+  const { method } = c;
+  const crm = new Crm(c.db, c.wsId, c.actor);
+  await crm.workspace(); // 404 when the caller can't see this workspace
+  const engine = () => new FunnelEngine(c.db, c.outbox, c.deps.timers(c.env), c.wsId, c.actor);
+  const approvals = () => new Approvals(c.actor === "automation" || !c.token ? c.deps.serviceDb(c.env) : c.db, c.wsId, c.outbox, c.bot);
+  const [a, b, d] = rest;
+
+  if (!a) return method === "GET" ? json({ workspace: await crm.workspace() }) : fail(405, "Method not allowed");
+
+  // ── Funnels ──
+  if (a === "funnels") {
+    if (!b && method === "GET") return json({ items: await engine().overview() });
+    if (b && !d && method === "GET") return json(await engine().board(b));
+    if (b && d === "enter" && method === "POST") {
+      const body = await c.body();
+      const stage = (body as Row)?.stage;
+      return json({ membership: await engine().enter(b, field(body, "record_id"), typeof stage === "string" ? stage : undefined) }, 201);
+    }
     return fail(405, "Method not allowed");
   }
-  if (entity === "activities") {
-    if (method === "POST" && !id) return json({ activity: await crm.addActivity(await body()) }, 201);
+  if (a === "memberships" && b && isUuid(b) && method === "POST") {
+    const body = await c.body();
+    if (d === "move") return json({ membership: await engine().move(b, field(body, "stage")) });
+    if (d === "exit") return json({ started: await engine().exit(b, field(body, "event")) });
+    return fail(404, "Not found");
+  }
+
+  // ── Approvals ──
+  if (a === "approvals") {
+    if (!b && method === "GET") return json({ items: await approvals().list(c.url.searchParams.get("status") ?? "pending") });
+    if (!b && method === "POST") {
+      if (c.actor !== "automation" && c.token) return fail(403, "Approvals are created by automations");
+      return json({ approval: await approvals().create(await c.body()) }, 201);
+    }
+    if (b && isUuid(b) && d === "decide" && method === "POST") {
+      if (c.actor === "automation") return fail(403, "Automations cannot decide approvals");
+      const body = (await c.body()) as Row;
+      return json({ approval: await approvals().decide(b, field(body, "decision") as Decision, { note: body?.note, userId: c.userId, via: "dashboard" }) });
+    }
     return fail(405, "Method not allowed");
   }
-  if (entity === "contacts" && id === "upsert" && !sub) {
+
+  // ── Change requests ──
+  if (a === "requests" && !b) {
+    if (method === "GET") return json({ items: await c.db.select("change_requests", { workspace_id: c.wsId }, { order: { column: "created_at" }, limit: 200 }) });
+    if (method === "POST") {
+      if (c.actor === "automation") return fail(403, "Not for automations");
+      const data = validate({ title: { type: "string", required: true, max: 200 }, details: { type: "text", max: 4000 } }, await c.body());
+      return json({ request: await c.db.insert("change_requests", { ...data, workspace_id: c.wsId, created_by: c.userId, size: "unsized", status: "open" }) }, 201);
+    }
+    return fail(405, "Method not allowed");
+  }
+
+  // ── Telegram ──
+  if (a === "telegram" && b === "link" && method === "POST") {
+    if (!c.token) return fail(403, "Only people can link Telegram");
+    const user = await c.deps.authUser(c.env, c.token);
+    if (!user) return fail(401, "Sign in again");
+    const svc = c.deps.serviceDb(c.env);
+    const [member] = await svc.select("workspace_members", { workspace_id: c.wsId, user_id: user.id }, { limit: 1 });
+    if (!member) return fail(403, "You are not a member of this workspace");
+    const code = [...crypto.getRandomValues(new Uint8Array(12))].map((x) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[x % 32]).join("");
+    await svc.insert("telegram_links", { code, workspace_id: c.wsId, user_id: user.id, expires_at: new Date(Date.now() + 15 * 60e3).toISOString() });
+    const bot = c.env.TELEGRAM_BOT_USERNAME;
+    return json({ code, url: bot ? `https://t.me/${bot}?start=${code}` : null, expires_in_minutes: 15 }, 201);
+  }
+  if (a === "notify" && !b && method === "POST") {
+    if (c.actor !== "automation") return fail(403, "Only automations send alerts");
+    const body = (await c.body()) as Row;
+    const link = body?.link && typeof body.link === "object" ? { text: String(body.link.text ?? "Open"), url: String(body.link.url ?? "") } : undefined;
+    return json({ sent_to: await c.bot.notify(c.wsId, field(body, "text"), link) });
+  }
+
+  // ── CRM records ──
+  if (a === "activities") {
+    if (!b && method === "POST") return json({ activity: await crm.addActivity(await c.body()) }, 201);
+    return fail(405, "Method not allowed");
+  }
+  if (a === "contacts" && b === "upsert" && !d) {
     if (method !== "POST") return fail(405, "Method not allowed");
-    const r = await crm.upsertContact(await body());
+    const r = await crm.upsertContact(await c.body());
     return json(r, r.merged ? 200 : 201);
   }
-  Crm.entity(entity); // unknown record type → 404
-  if (!id) {
+  Crm.entity(a); // unknown record type → 404
+  if (!b) {
     if (method === "GET") {
       const filters: Record<string, string> = {};
-      url.searchParams.forEach((v, k) => {
+      c.url.searchParams.forEach((v, k) => {
         if (k !== "limit" && k !== "offset") filters[k] = v;
       });
-      const limit = Number(url.searchParams.get("limit") ?? "50");
-      const offset = Number(url.searchParams.get("offset") ?? "0");
-      return json({ items: await crm.list(entity, { limit: Number.isFinite(limit) ? limit : 50, offset: Number.isFinite(offset) ? offset : 0, filters }) });
+      const limit = Number(c.url.searchParams.get("limit") ?? "50");
+      const offset = Number(c.url.searchParams.get("offset") ?? "0");
+      return json({ items: await crm.list(a, { limit: Number.isFinite(limit) ? limit : 50, offset: Number.isFinite(offset) ? offset : 0, filters }) });
     }
-    if (method === "POST") return json({ item: await crm.create(entity, await body()) }, 201);
+    if (method === "POST") return json({ item: await crm.create(a, await c.body()) }, 201);
     return fail(405, "Method not allowed");
   }
-  if (!isUuid(id)) return fail(404, "Record not found");
-  if (sub === "timeline" && method === "GET") return json({ items: await crm.timeline(entity, id) });
-  if (sub) return fail(404, "Not found");
-  if (method === "GET") return json({ item: await crm.get(entity, id) });
-  if (method === "PATCH") return json({ item: await crm.update(entity, id, await body()) });
+  if (!isUuid(b)) return fail(404, "Record not found");
+  if (d === "timeline" && method === "GET") return json({ items: await crm.timeline(a, b) });
+  if (d === "funnels" && method === "GET") {
+    await crm.get(a, b);
+    const ms = await c.db.select("funnel_memberships", { workspace_id: c.wsId, record_id: b }, { order: { column: "entered_at" }, limit: 50 });
+    const funnels = await c.db.select("funnels", { workspace_id: c.wsId });
+    const stages = ms.length ? await c.db.selectIn("funnel_stages", { workspace_id: c.wsId }, "id", [...new Set(ms.map((m) => m.stage_id))]) : [];
+    return json({
+      items: ms.map((m) => ({
+        membership_id: m.id,
+        funnel: funnels.find((f) => f.id === m.funnel_id)?.key,
+        funnel_name: funnels.find((f) => f.id === m.funnel_id)?.name,
+        stage: stages.find((s) => s.id === m.stage_id)?.key,
+        stage_name: stages.find((s) => s.id === m.stage_id)?.name,
+        status: m.status,
+        exit_event: m.exit_event,
+        since: m.stage_entered_at,
+      })),
+    });
+  }
+  if (d) return fail(404, "Not found");
+  if (method === "GET") return json({ item: await crm.get(a, b) });
+  if (method === "PATCH") return json({ item: await crm.update(a, b, await c.body()) });
   if (method === "DELETE") {
-    if (actor === "automation") return fail(403, "Automations cannot delete records");
-    await crm.remove(entity, id);
-    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+    if (c.actor === "automation") return fail(403, "Automations cannot delete records");
+    await crm.remove(a, b);
+    return noContent();
   }
   return fail(405, "Method not allowed");
+}
+
+/** The agency console's own routes (everything under /admin that is not inside one workspace). */
+async function adminRoute(env: Env, deps: Deps, req: Request, parts: string[], url: URL): Promise<Response> {
+  const method = req.method.toUpperCase();
+  const db = deps.serviceDb(env);
+  const outbox = makeOutbox(env, deps);
+  const body = async () => parseJson(await readBody(req));
+
+  if (parts[1] === "overview" && parts.length === 2 && method === "GET") return json({ items: await overview(db) });
+  if (parts[1] === "packs" && parts.length === 2 && method === "GET") {
+    return json({ items: Object.entries(PACKS).map(([key, p]) => ({ key, name: p.name, funnels: p.funnels.map((f) => f.name) })) });
+  }
+  if (parts[1] === "dispatches" && parts.length === 2 && method === "GET") {
+    const status = url.searchParams.get("status") ?? "failed";
+    return json({ items: await db.select("dispatches", status === "all" ? {} : { status }, { order: { column: "created_at" }, limit: 200 }) });
+  }
+  if (parts[1] === "dispatches" && isUuid(parts[2]) && parts[3] === "retry" && method === "POST") {
+    return json({ dispatch: await outbox.retry(parts[2], true) });
+  }
+  if (parts[1] === "requests" && parts.length === 2 && method === "GET") {
+    return json({ items: await db.select("change_requests", {}, { order: { column: "created_at" }, limit: 300 }) });
+  }
+  if (parts[1] === "requests" && isUuid(parts[2]) && parts.length === 3 && method === "PATCH") {
+    const data = validate({ size: { type: "string", oneOf: ["unsized", "small", "medium", "new_flow"] }, status: { type: "string", oneOf: ["open", "in_progress", "done", "declined"] } }, await body(), { partial: true });
+    const [row] = await db.updateWhere("change_requests", { id: parts[2] }, data);
+    if (!row) throw new NotFound("Request not found");
+    return json({ request: row });
+  }
+  if (parts[1] === "workspaces" && parts.length === 2) {
+    if (method === "GET") return json({ items: await db.select("workspaces", {}, { order: { column: "name", ascending: true } }) });
+    if (method === "POST") {
+      const data = validate(WORKSPACE_FIELDS, await body());
+      if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(String(data.slug))) throw new ValidationError(["slug must be lower-case letters, numbers and dashes"]);
+      return json({ workspace: await db.insert("workspaces", data) }, 201);
+    }
+    return fail(405, "Method not allowed");
+  }
+  if (parts[1] === "workspaces" && isUuid(parts[2])) {
+    const wsId = parts[2].toLowerCase();
+    const crm = new Crm(db, wsId, "system");
+    const ws = await crm.workspace();
+    const sub = parts.slice(3);
+    if (sub[0] === "members" && sub.length === 1) {
+      if (method === "GET") return json({ items: await db.select("workspace_members", { workspace_id: wsId }) });
+      if (method === "POST") {
+        const data = validate(MEMBER_FIELDS, await body());
+        return json({ member: await db.insert("workspace_members", { ...data, workspace_id: wsId }) }, 201);
+      }
+      return fail(405, "Method not allowed");
+    }
+    if (sub[0] === "invite" && sub.length === 1 && method === "POST") {
+      const data = validate({ email: { type: "email", required: true }, role: { type: "string", required: true, oneOf: ROLES } }, await body());
+      const userId = await deps.inviteUser(env, String(data.email));
+      return json({ member: await db.insert("workspace_members", { workspace_id: wsId, user_id: userId, role: data.role }) }, 201);
+    }
+    if (sub[0] === "funnels" && sub[1] === "install" && sub.length === 2 && method === "POST") {
+      const pack = PACKS[field(await body(), "pack")];
+      if (!pack) throw new ValidationError(["unknown pack"]);
+      return json(await installFunnels(db, ws, pack.funnels), 201);
+    }
+    if (sub[0] === "funnels" && sub.length === 1 && method === "POST") {
+      const raw = await body();
+      const defs = Array.isArray(raw) ? raw.map(checkDef) : [checkDef(raw)];
+      return json(await installFunnels(db, ws, defs), 201);
+    }
+    return workspaceRoute({ env, deps, db, wsId, actor: "user", userId: null, url, method, body, outbox, bot: makeBot(env, deps, outbox) }, sub);
+  }
+  return fail(404, "Not found");
+}
+
+/** One row per workspace for the agency console. */
+export async function overview(db: Db, now = new Date()): Promise<Row[]> {
+  const monthStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+  const out: Row[] = [];
+  for (const ws of await db.select("workspaces", {}, { order: { column: "name", ascending: true } })) {
+    const f = { workspace_id: ws.id };
+    const [contacts, inFunnels, approvals, requests, dispatches] = await Promise.all([
+      db.select("contacts", f, { limit: 10000 }),
+      db.select("funnel_memberships", { ...f, status: "active" }, { limit: 10000 }),
+      db.select("approvals", { ...f, status: "pending" }, { limit: 500 }),
+      db.select("change_requests", { ...f, status: "open" }, { limit: 500 }),
+      db.select("dispatches", f, { order: { column: "created_at" }, limit: 50000 }),
+    ]);
+    const month = dispatches.filter((d) => Date.parse(d.created_at) >= monthStart);
+    const failed = dispatches.filter((d) => d.status === "failed").length;
+    const limit = FAIR_USE[ws.plan] ?? null;
+    out.push({
+      id: ws.id,
+      slug: ws.slug,
+      name: ws.name,
+      plan: ws.plan,
+      kind: ws.kind,
+      contacts: contacts.length,
+      in_funnels: inFunnels.length,
+      pending_approvals: approvals.length,
+      open_requests: requests.length,
+      failed_dispatches: failed,
+      runs_this_month: month.length,
+      fair_use: limit,
+      usage_pct: limit ? Math.round((month.length / limit) * 100) : null,
+      health: failed > 3 ? "attention" : failed > 0 || (limit && month.length > limit * 0.85) ? "watch" : "healthy",
+    });
+  }
+  return out;
 }
 
 export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): Promise<Response> {
@@ -126,7 +399,18 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
   try {
     if (parts[0] === "health" && parts.length === 1) return json({ ok: true, environment: env.ENVIRONMENT });
 
-    // ── Client dashboard ──
+    // ── Pages ──
+    if (method === "GET" && (parts[0] === "app" || parts[0] === "console")) {
+      if (parts[0] === "app" && parts[1] === "config.json") {
+        return json({ supabaseUrl: env.SUPABASE_URL, anonKey: env.SUPABASE_ANON_KEY, telegramBot: env.TELEGRAM_BOT_USERNAME ?? null });
+      }
+      const name = parts.length === 1 ? `${parts[0]}.html` : parts.slice(1).join("/");
+      const asset = ASSETS[name];
+      if (!asset) return fail(404, "Not found");
+      return new Response(asset.body, { headers: pageHeaders(asset.type, env.SUPABASE_URL) });
+    }
+
+    // ── Client dashboard API ──
     if (parts[0] === "api") {
       const token = bearer(req);
       if (!token || !looksLikeLiveJwt(token)) return fail(401, "Sign in again");
@@ -135,52 +419,41 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
         return json({ items: await db.select("workspaces", {}, { order: { column: "name", ascending: true } }) });
       }
       if (parts[1] === "w" && isUuid(parts[2])) {
-        const crm = new Crm(db, parts[2].toLowerCase(), "user");
-        await crm.workspace(); // 404 when not a member (row-level security hides it)
-        return await workspaceRoute(crm, method, parts.slice(3), url, async () => parseJson(await readBody(req)), "user");
+        const outbox = makeOutbox(env, deps);
+        return await workspaceRoute(
+          { env, deps, db, wsId: parts[2].toLowerCase(), actor: "user", userId: jwtSub(token), url, method, body: async () => parseJson(await readBody(req)), outbox, bot: makeBot(env, deps, outbox), token },
+          parts.slice(3),
+        );
       }
       return fail(404, "Not found");
     }
 
-    // ── Agency console ──
+    // ── Agency console API ──
     if (parts[0] === "admin") {
       const token = bearer(req);
       if (!token || !env.ADMIN_TOKEN || !safeEqual(token, env.ADMIN_TOKEN)) return fail(401, "Not allowed");
-      const db = deps.serviceDb(env);
-      if (parts[1] === "workspaces" && parts.length === 2) {
-        if (method === "GET") return json({ items: await db.select("workspaces", {}, { order: { column: "name", ascending: true } }) });
-        if (method === "POST") {
-          const data = validate(WORKSPACE_FIELDS, parseJson(await readBody(req)));
-          if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(String(data.slug))) throw new ValidationError(["slug must be lower-case letters, numbers and dashes"]);
-          return json({ workspace: await db.insert("workspaces", data) }, 201);
-        }
-        return fail(405, "Method not allowed");
-      }
-      if (parts[1] === "workspaces" && isUuid(parts[2])) {
-        const wsId = parts[2].toLowerCase();
-        if (parts[3] === "members" && parts.length === 4) {
-          if (method === "GET") return json({ items: await db.select("workspace_members", { workspace_id: wsId }) });
-          if (method === "POST") {
-            const data = validate(MEMBER_FIELDS, parseJson(await readBody(req)));
-            await new Crm(db, wsId, "system").workspace();
-            return json({ member: await db.insert("workspace_members", { ...data, workspace_id: wsId }) }, 201);
-          }
-          return fail(405, "Method not allowed");
-        }
-        const crm = new Crm(db, wsId, "user");
-        await crm.workspace();
-        return await workspaceRoute(crm, method, parts.slice(3), url, async () => parseJson(await readBody(req)), "user");
-      }
-      return fail(404, "Not found");
+      return await adminRoute(env, deps, req, parts, url);
     }
 
     // ── Keystone automations ──
     if (parts[0] === "keystone" && parts[1] === "w" && isUuid(parts[2])) {
       const text = await readBody(req);
       if (!(await verifyKeystone(req, text, env.KEYSTONE_SHARED_SECRET))) return fail(401, "Bad signature");
-      const crm = new Crm(deps.serviceDb(env), parts[2].toLowerCase(), "automation");
-      await crm.workspace();
-      return await workspaceRoute(crm, method, parts.slice(3), url, async () => parseJson(text), "automation");
+      const outbox = makeOutbox(env, deps);
+      return await workspaceRoute(
+        { env, deps, db: deps.serviceDb(env), wsId: parts[2].toLowerCase(), actor: "automation", userId: null, url, method, body: async () => parseJson(text), outbox, bot: makeBot(env, deps, outbox) },
+        parts.slice(3),
+      );
+    }
+
+    // ── Telegram bot ──
+    if (parts[0] === "telegram" && parts[1] === "webhook" && parts.length === 2 && method === "POST") {
+      const secret = req.headers.get("X-Telegram-Bot-Api-Secret-Token") ?? "";
+      if (!env.TELEGRAM_WEBHOOK_SECRET || !safeEqual(secret, env.TELEGRAM_WEBHOOK_SECRET)) return fail(401, "Not allowed");
+      const update = parseJson(await readBody(req)) as Row;
+      const outbox = makeOutbox(env, deps);
+      await makeBot(env, deps, outbox).handle(update);
+      return json({ ok: true });
     }
 
     return fail(404, "Not found");
@@ -200,4 +473,19 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
 
 export default {
   fetch: (req: Request, env: Env) => handle(req, env),
+  /** Retries of Keystone calls (1, 5 and 30 minutes after a failure). */
+  async queue(batch: MessageBatch<{ dispatch_id: string }>, env: Env) {
+    const outbox = makeOutbox(env, defaultDeps);
+    for (const msg of batch.messages) {
+      if (isUuid(msg.body?.dispatch_id)) await outbox.retry(msg.body.dispatch_id);
+      msg.ack();
+    }
+  },
+  /** Once a day at 19:00 IST: the Telegram daily summary. */
+  async scheduled(_event: ScheduledController, env: Env) {
+    const outbox = makeOutbox(env, defaultDeps);
+    await makeBot(env, defaultDeps, outbox).dailySummary();
+  },
 };
+
+export { RECORD_TABLES };

@@ -1,48 +1,21 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import { handle, type Env, type Deps } from "../src/index";
-import { MemoryDb, PostgrestDb } from "../src/db";
-import { signKeystone, safeEqual, looksLikeLiveJwt } from "../src/auth";
+import { PostgrestDb } from "../src/db";
+import { safeEqual, looksLikeLiveJwt } from "../src/auth";
 import { normalizePhone, validate, ENTITIES } from "../src/schema";
-
-const env: Env = {
-  ENVIRONMENT: "test",
-  SUPABASE_URL: "https://db.example",
-  SUPABASE_ANON_KEY: "anon",
-  SUPABASE_SERVICE_KEY: "service",
-  ADMIN_TOKEN: "admin-secret",
-  KEYSTONE_SHARED_SECRET: "ks-secret",
-};
+import { world, call as rawCall, asUser as U, asAdmin as A, asKeystone as K, type World } from "./kit";
 
 const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
-const userJwt = b64({ alg: "HS256" }) + "." + b64({ role: "authenticated", exp: Math.floor(Date.now() / 1000) + 3600 }) + ".sig";
-
-let db: MemoryDb;
-let deps: Deps;
+let w: World;
+let db: World["db"];
 let ws: string;
-
-async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
-  const res = await handle(
-    new Request(`https://tca.example${path}`, {
-      method,
-      headers: { "Content-Type": "application/json", ...headers },
-      body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
-    }),
-    env,
-    deps,
-  );
-  const text = await res.text();
-  return { status: res.status, body: text ? JSON.parse(text) : null };
-}
-const asUser = (m: string, p: string, b?: unknown) => call(m, p, b, { Authorization: `Bearer ${userJwt}` });
-const asAdmin = (m: string, p: string, b?: unknown) => call(m, p, b, { Authorization: "Bearer admin-secret" });
-async function asKeystone(m: string, p: string, b: unknown, secret = "ks-secret", ts = String(Math.floor(Date.now() / 1000))) {
-  const text = JSON.stringify(b);
-  return call(m, p, text, { "X-Keystone-Timestamp": ts, "X-Keystone-Signature": await signKeystone(secret, ts, text) });
-}
+const call = (m: string, p: string, b?: unknown, h: Record<string, string> = {}) => rawCall(w, m, p, b, h);
+const asUser = (m: string, p: string, b?: unknown) => U(w, m, p, b);
+const asAdmin = (m: string, p: string, b?: unknown) => A(w, m, p, b);
+const asKeystone = (m: string, p: string, b: unknown, secret?: string, ts?: string) => K(w, m, p, b, secret, ts);
 
 beforeEach(async () => {
-  db = new MemoryDb();
-  deps = { userDb: () => db, serviceDb: () => db };
+  w = world();
+  db = w.db;
   const r = await asAdmin("POST", "/admin/workspaces", { slug: "traveleo", name: "Traveleo FZ LLC", plan: "scale", currency: "aed", timezone: "Asia/Dubai" });
   expect(r.status).toBe(201);
   ws = r.body.workspace.id;

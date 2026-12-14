@@ -1,31 +1,65 @@
 # Brief for the Keystone chat: what The Coach Architect platform needs from Keystone
 
-The Coach Architect platform (separate Worker, `tca-platform`) now holds each client's CRM in its own workspace. Keystone keeps running the automations. To work together, Keystone needs three things. Nothing here is urgent before Sprint 2 (18–24 Dec).
+The Coach Architect platform (separate Worker, `tca-platform`) holds each client's CRM, funnels, approvals and Telegram bot. Keystone runs the automations. Four things connect them.
 
 ## 1. A workspace on every client scenario
 
-- Each client scenario and run should carry the platform's `workspace_id` (a UUID), so runs, usage and errors can be shown per client in the agency console.
-- Connections stay per workspace: a scenario for one client must never use another client's connection.
+- Each client scenario and run should carry the platform's `workspace_id` (UUID), so the agency console can show runs, usage and errors per client.
+- Connections stay per workspace: one client's scenario must never use another client's connection.
 
-## 2. Writing into the CRM
+## 2. The platform starts Keystone scenarios (funnel stages and approval decisions)
 
-Keystone calls the platform's `/keystone/w/<workspace_id>/…` routes, signed:
+The platform calls `POST {KEYSTONE_URL}/hook/<path>`, where `<path>` is set per stage, e.g. `traveleo/lead-welcome`. Headers:
 
-- Header `X-Keystone-Timestamp`: Unix seconds.
-- Header `X-Keystone-Signature`: hex HMAC-SHA256 of `<timestamp>.<raw body>`, using the shared secret `KEYSTONE_SHARED_SECRET` (set on both Workers, never in code).
-- Calls older than 5 minutes are refused.
+- `X-Keystone-Timestamp`: Unix seconds.
+- `X-Keystone-Signature`: hex HMAC-SHA256 of `<timestamp>.<raw body>` with the shared secret `KEYSTONE_SHARED_SECRET` (same secret both ways; set as a Worker secret on both, never in code).
+- `Idempotency-Key`: the same key on every retry of one call. Keystone should treat a repeated key as already done.
 
-Routes Keystone will use most:
+Body for a funnel stage:
+
+```json
+{
+  "workspace_id": "…",
+  "funnel": "sales",
+  "stage": "quote_sent",
+  "event": "enter",
+  "membership_id": "…",
+  "record_type": "deal",
+  "record": { "id": "…", "title": "Mehta family · Sales", "contact_id": "…", "value": 7850, "currency": "AED" },
+  "exit_event": "won",
+  "to_stage": "booked"
+}
+```
+
+`event` is `enter`, `wait` or `exit`. `exit_event` is set when a record leaves the funnel; `to_stage` is set when it moves to another stage.
+
+Body for an approval decision (sent to the approval's `callback_path`):
+
+```json
+{ "workspace_id": "…", "approval_id": "…", "kind": "quote", "decision": "approved", "note": null, "payload": { } }
+```
+
+`decision` is `approved`, `rejected` or `changes_requested`. A later change note arrives with `decision: "changes_requested"` and the note.
+
+Please verify the signature and time on `/hook`, and answer 2xx only when the run is accepted. The platform retries after 1, 5 and 30 minutes, then shows the call as failed.
+
+Paths the travel pack expects (each prefixed with the workspace slug, e.g. `traveleo/`): `lead-welcome`, `ai-call-followup`, `nurture-educate`, `nurture-reengage`, `itinerary-draft`, `quote-send`, `quote-followup`, `payment-link`, `receipt-invoice`, `vendor-request`, `vendor-reminder`, `docs-checklist`, `docs-reminder`, `send-tickets`, `bon-voyage`, `review-request`, `referral-offer`.
+
+## 3. Keystone writes into the CRM
+
+Keystone calls the platform's `/keystone/w/<workspace_id>/…` routes, signed the same way:
 
 | Call | Use |
 |---|---|
-| `POST /keystone/w/<ws>/contacts/upsert` | every new lead (Meta lead form, website, DM, missed call): adds or merges by email/phone |
-| `POST /keystone/w/<ws>/activities` | timeline entries: message sent, call completed, payment received (`kind` like `call.completed`, linked to a contact, deal or order) |
-| `PATCH /keystone/w/<ws>/deals/<id>` | move a deal's stage or mark it won/lost |
-| `POST /keystone/w/<ws>/orders` | create an order after payment |
+| `POST …/contacts/upsert` | every new lead: adds or merges by email/phone |
+| `POST …/activities` | timeline entries (`kind` like `call.completed`, linked to a contact, deal or order) |
+| `POST …/funnels/<key>/enter` `{record_id, stage?}` | put a record into a funnel (e.g. a new lead into `lead`) |
+| `POST …/memberships/<id>/move` `{stage}` / `…/exit` `{event}` | move it on (e.g. quote sent, payment received → `won`) |
+| `POST …/approvals` `{kind, title, body?, preview_url?, contact_id?, deal_id?, callback_path}` | ask the client to approve; they get Telegram buttons |
+| `POST …/notify` `{text, link?}` | alert the client on Telegram (hot lead, delay) |
 
-Automations cannot delete records.
+Automations cannot delete records or decide approvals.
 
-## 3. Being started by the platform (needed in Sprint 2)
+## 4. Nothing to schedule
 
-When a contact enters, waits in or leaves a funnel stage, the platform will call the Keystone scenario attached to that stage with the record and workspace. Proposed: `POST /hook/<path>` on Keystone, with the same signing in the other direction, and a body like `{ "workspace_id", "funnel", "stage", "event": "enter" | "wait" | "exit", "record": {…} }`. Please confirm or suggest the shape Keystone prefers.
+Wait timers and retries live in the platform (exact-time alarms and a queue). Keystone only needs to react to `/hook` calls. The platform's only schedule is the 19:00 IST daily summary.

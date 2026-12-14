@@ -30,6 +30,20 @@ export function looksLikeLiveJwt(token: string, nowSec = Math.floor(Date.now() /
   }
 }
 
+/**
+ * The user id inside a Supabase token. Only used together with a database
+ * call made with that same token, which Supabase verifies; on its own it
+ * proves nothing.
+ */
+export function jwtSub(token: string): string | null {
+  try {
+    const claims = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return typeof claims.sub === "string" ? claims.sub : null;
+  } catch {
+    return null;
+  }
+}
+
 async function hmacHex(secret: string, message: string): Promise<string> {
   const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = await crypto.subtle.sign("HMAC", key, enc.encode(message));
