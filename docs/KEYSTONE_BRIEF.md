@@ -45,6 +45,12 @@ Please verify the signature and time on `/hook`, and answer 2xx only when the ru
 
 Paths the travel pack expects (each prefixed with the workspace slug, e.g. `traveleo/`): `lead-welcome`, `ai-call-followup`, `nurture-educate`, `nurture-reengage`, `itinerary-draft`, `quote-send`, `quote-followup`, `payment-link`, `receipt-invoice`, `vendor-request`, `vendor-reminder`, `docs-checklist`, `docs-reminder`, `send-tickets`, `bon-voyage`, `review-request`, `referral-offer`.
 
+Paths the coach pack expects (Mindhood, prefix `mindhood/`): `registration-confirm`, `zoom-link`, `post-workshop`, `nurture-educate`, `nurture-reengage`, `call-booking`, `proposal-followup`, `payment-link`, `program-welcome`, `review-request`, `referral-offer`.
+
+Paths the agency pack expects (The Coach Architect's own workspace, prefix `coach-architect/`): `first-touch`, `first-touch-followup`, `reply-alert`, `nurture-educate`, `nurture-reengage`, `call-booking`, `proposal-followup`, `setup-invoice`, `kickoff-checklist`, `go-live-note`, `review-request`, `referral-offer`.
+
+For the ₹99 workshop: when Razorpay confirms payment, Keystone moves the person from Registered to Paid (`POST /keystone/w/<ws>/memberships/<id>/move` with `{"stage":"paid"}`) and records the payment (`POST /keystone/w/<ws>/payments`). After the session, attendees move to Attended; people who didn't join leave with the `no_show` event, which puts them into nurture.
+
 ## 3. Keystone writes into the CRM
 
 Keystone calls the platform's `/keystone/w/<workspace_id>/…` routes, signed the same way:

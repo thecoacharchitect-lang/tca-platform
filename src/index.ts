@@ -10,6 +10,7 @@
 import { bearer, jwtSub, looksLikeLiveJwt, safeEqual, verifyKeystone } from "./auth";
 import { Approvals, type Decision } from "./approvals";
 import { ASSETS, pageHeaders } from "./assets";
+import { importContacts, parseCsv, rowsToContacts, IMPORT_BATCH } from "./importer";
 import { Crm, NotFound, type Actor } from "./crm";
 import { DbError, PostgrestDb, type Db, type Row } from "./db";
 import { FunnelEngine, RECORD_TABLES, type WaitTimers } from "./funnels";
@@ -323,6 +324,29 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
     const rows = await c.db.select(table, { workspace_id: c.wsId }, { order: { column: table === "activities" ? "occurred_at" : "created_at" }, limit: 50000 });
     await audit(c.deps.serviceDb(c.env), { workspace_id: c.wsId, actor_kind: c.token ? "user" : "agency", actor_id: c.userId, action: "export", target: b, detail: { rows: rows.length } });
     return new Response(toCsv(rows), { headers: { ...API_HEADERS, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${wsRow.slug}-${b}-${new Date().toISOString().slice(0, 10)}.csv"` } });
+  }
+
+  // ── Contact import (owners and the agency), 250 rows per call ──
+  if (a === "import" && b === "contacts" && !d && method === "POST") {
+    if (c.actor === "automation") return fail(403, "Automations send leads one by one");
+    if (c.token) {
+      const [me] = await c.db.select("workspace_members", { workspace_id: c.wsId, user_id: c.userId ?? "" }, { limit: 1 });
+      if (me?.role !== "owner") return fail(403, "Only the workspace owner can import");
+    }
+    const body = ((await c.body()) ?? {}) as Row;
+    const offset = Number(body.offset ?? 0);
+    if (!Number.isInteger(offset) || offset < 0) throw new ValidationError(["offset must be a whole number"]);
+    for (const k of ["tag", "source", "funnel"]) if (body[k] !== undefined && (typeof body[k] !== "string" || body[k].length > 60)) throw new ValidationError([`${k} must be short text`]);
+    let all: Row[];
+    if (typeof body.csv === "string") all = rowsToContacts(parseCsv(body.csv));
+    else if (Array.isArray(body.rows)) all = body.rows;
+    else throw new ValidationError(["send csv (text) or rows (a list)"]);
+    if (!all.length) throw new ValidationError(["no rows found under the header line"]);
+    const batch = all.slice(offset, offset + IMPORT_BATCH);
+    const result = await importContacts(crm, body.funnel ? engine() : null, batch, { tag: body.tag, source: body.source, funnel: body.funnel, rowOffset: offset });
+    const next = offset + IMPORT_BATCH < all.length ? offset + IMPORT_BATCH : null;
+    await audit(c.deps.serviceDb(c.env), { workspace_id: c.wsId, actor_kind: c.token ? "user" : "agency", actor_id: c.userId, action: "import", target: "contacts", detail: { offset, created: result.created, merged: result.merged, failed: result.failed.length } });
+    return json({ ...result, total: all.length, next_offset: next });
   }
 
   // ── Contact search on the server ──

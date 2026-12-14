@@ -195,6 +195,7 @@ export const PACKS: Record<string, { name: string; funnels: FunnelDef[] }> = {
         links: [
           { exit_event: "qualified", to: "sales" },
           { exit_event: "not_ready", to: "nurture" },
+          { exit_event: "no_show", to: "nurture" },
         ],
       },
       nurture,
@@ -224,6 +225,53 @@ export const PACKS: Record<string, { name: string; funnels: FunnelDef[] }> = {
         links: [{ exit_event: "complete", to: "retention" }],
       },
       retention("Renewal"),
+    ],
+  },
+  agency: {
+    name: "Agency pack (The Coach Architect's own workspace)",
+    funnels: [
+      {
+        key: "lead",
+        name: "Prospects",
+        record_type: "contact",
+        stages: [
+          { key: "identified", name: "Identified" },
+          { key: "contacted", name: "Contacted", enter: "{ws}/first-touch", wait_hours: 72, wait: "{ws}/first-touch-followup" },
+          { key: "replied", name: "Replied", enter: "{ws}/reply-alert" },
+        ],
+        links: [
+          { exit_event: "qualified", to: "sales" },
+          { exit_event: "not_ready", to: "nurture" },
+        ],
+      },
+      nurture,
+      {
+        key: "sales",
+        name: "Agency sales",
+        record_type: "deal",
+        stages: [
+          { key: "discovery_call", name: "Discovery call", enter: "{ws}/call-booking" },
+          { key: "proposal", name: "Proposal sent", wait_hours: 72, wait: "{ws}/proposal-followup" },
+          { key: "signed", name: "Signed", enter: "{ws}/setup-invoice" },
+        ],
+        links: [
+          { exit_event: "won", to: "delivery" },
+          { exit_event: "lost", to: "nurture" },
+        ],
+      },
+      {
+        key: "delivery",
+        name: "Client onboarding",
+        record_type: "order",
+        stages: [
+          { key: "kickoff", name: "Kickoff", enter: "{ws}/kickoff-checklist" },
+          { key: "build", name: "Build" },
+          { key: "testing", name: "Testing with client" },
+          { key: "live", name: "Live", enter: "{ws}/go-live-note" },
+        ],
+        links: [{ exit_event: "complete", to: "retention" }],
+      },
+      retention("Retainer renewal"),
     ],
   },
 };

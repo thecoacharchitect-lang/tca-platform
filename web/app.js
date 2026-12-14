@@ -147,7 +147,7 @@
 
     async contacts(el) {
       $("title").textContent = "Contacts";
-      $("actions").append(h("button", { class: "btn primary", type: "button", onclick: () => contactForm() }, "+ New contact"));
+      $("actions").append(h("button", { class: "btn", type: "button", onclick: () => importForm() }, "Import CSV"), h("button", { class: "btn primary", type: "button", onclick: () => contactForm() }, "+ New contact"));
       let items = (await wsApi("GET", "/contacts?limit=200")).items;
       const search = h("input", { type: "search", placeholder: "Search name, email or phone", "aria-label": "Search contacts", style: "width:min(420px,100%)" });
       const body = h("tbody");
@@ -340,7 +340,7 @@
 
   function openDrawer(...kids) {
     const d = $("drawer");
-    d.replaceChildren(h("div", { class: "row", style: "justify-content:flex-end" }, h("button", { class: "btn small ghost", type: "button", onclick: () => d.classList.add("hidden") }, "Close")), ...kids);
+    d.replaceChildren(h("div", { class: "row", style: "justify-content:flex-end" }, h("button", { class: "btn small ghost", type: "button", onclick: () => d.classList.add("hidden") }, "Close")), ...kids.filter(Boolean));
     d.classList.remove("hidden");
   }
 
@@ -351,6 +351,43 @@
       const body = {}; for (const [k, i] of Object.entries(f)) if (i.value.trim()) body[k] = i.value.trim();
       try { await wsApi("POST", "/contacts", body); toast("Contact added"); go("contacts"); } catch (err) { toast(err.message); }
     } }, h("h2", { text: "New contact" }), ...Object.entries(f).map(([k, i]) => h("label", { class: "f" }, k.replace("_", " "), i)), h("button", { class: "btn primary", type: "submit" }, "Save"));
+    openDrawer(form);
+  }
+
+  async function importForm() {
+    let funnels = [];
+    try { funnels = (await wsApi("GET", "/funnels")).items.filter((f) => f.record_type === "contact"); } catch { /* the list is optional */ }
+    const file = h("input", { type: "file", accept: ".csv,text/csv", required: true, "aria-label": "CSV file" });
+    const tag = h("input", { placeholder: "e.g. workshop-nov", "aria-label": "Tag" });
+    const funnel = h("select", { "aria-label": "Funnel" }, h("option", { value: "", text: "Don't add to a funnel" }), funnels.map((f) => h("option", { value: f.key, text: f.name })));
+    const out = h("div", { role: "status" });
+    const form = h("form", { style: "display:flex;flex-direction:column;gap:10px", onsubmit: async (e) => {
+      e.preventDefault();
+      const f = file.files[0];
+      if (!f) return toast("Choose a CSV file");
+      if (f.size > 240 * 1024) return toast("That file is too big for one import; split it into files under 240 KB");
+      const csv = await f.text();
+      const sum = { created: 0, merged: 0, entered: 0, failed: [] };
+      let offset = 0, total = 0;
+      form.querySelector("button[type=submit]").disabled = true;
+      try {
+        while (offset !== null) {
+          const r = await wsApi("POST", "/import/contacts", { csv, offset, tag: tag.value.trim() || undefined, funnel: funnel.value || undefined, source: "import" });
+          sum.created += r.created; sum.merged += r.merged; sum.entered += r.entered; sum.failed.push(...r.failed);
+          total = r.total; offset = r.next_offset;
+          out.replaceChildren(h("p", { class: "muted", text: `${sum.created + sum.merged + sum.failed.length} of ${total} rows done…` }));
+        }
+        out.replaceChildren(
+          h("p", {}, h("b", { text: `${sum.created} added, ${sum.merged} matched to existing contacts` }), funnel.value ? ` · ${sum.entered} in the funnel` : ""),
+          sum.failed.length ? h("ul", {}, sum.failed.slice(0, 20).map((x) => h("li", { class: "muted", text: `Row ${x.row}: ${x.problem}` }))) : null);
+        toast("Import finished");
+      } catch (err) { toast(err.message); out.replaceChildren(h("p", { text: `Stopped: ${err.message}` })); }
+      form.querySelector("button[type=submit]").disabled = false;
+    } },
+      h("h2", { text: "Import contacts" }),
+      h("p", { class: "muted", text: "A CSV with a header line. Columns like Name, Email, Phone/Mobile/WhatsApp, Source, Tags are picked up; other columns are kept as extra details. People already here are matched by email or phone and only gaps are filled." }),
+      h("label", { class: "f" }, "CSV file", file), h("label", { class: "f" }, "Add a tag (optional)", tag), h("label", { class: "f" }, "Add everyone to a funnel (its first message goes to each person)", funnel),
+      h("button", { class: "btn primary", type: "submit" }, "Import"), out);
     openDrawer(form);
   }
 

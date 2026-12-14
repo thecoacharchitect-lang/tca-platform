@@ -306,6 +306,6 @@ describe("Sprint 4 · agency console", () => {
 
   it("lists the packs", async () => {
     const p = await asAdmin(w, "GET", "/admin/packs");
-    expect(p.body.items.map((x: any) => x.key)).toEqual(["travel", "coach"]);
+    expect(p.body.items.map((x: any) => x.key)).toEqual(["travel", "coach", "agency"]);
   });
 });

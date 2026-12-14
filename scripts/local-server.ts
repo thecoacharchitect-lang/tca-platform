@@ -11,7 +11,12 @@ const PORT = Number(process.env.PORT ?? 8788);
 
 async function seed() {
   const ws = (await asAdmin(w, "POST", "/admin/workspaces", { slug: "traveleo", name: "Traveleo FZ LLC", plan: "scale", currency: "AED", timezone: "Asia/Dubai" })).body.workspace.id;
-  await asAdmin(w, "POST", "/admin/workspaces", { slug: "mindhood", name: "Đe Pankaj Mindhood", plan: "internal" });
+  const mh = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "mindhood", name: "Đe Pankaj Mindhood", plan: "internal", currency: "INR" }, pack: "coach" })).body.workspace.id;
+  await asAdmin(w, "POST", `/admin/workspaces/${mh}/members`, { user_id: USER_ID, role: "owner" });
+  await asAdmin(w, "POST", `/admin/workspaces/${mh}/import/contacts`, { funnel: "lead", tag: "workshop-dec", csv: "Name,Mobile,Email\nPriya Deshmukh,9822011111,priya@example.com\nAmit Joshi,9822022222,\nSneha Kale,9822033333,sneha@example.com\nRahul Pawar,9822044444," });
+  const tca = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "coach-architect", name: "The Coach Architect", plan: "internal", currency: "INR" }, pack: "agency" })).body.workspace.id;
+  await asAdmin(w, "POST", `/admin/workspaces/${tca}/members`, { user_id: USER_ID, role: "owner" });
+  await asAdmin(w, "POST", `/admin/workspaces/${tca}/import/contacts`, { funnel: "lead", csv: "Name,Email,Company\nAshish Gandhi,ashish@example.com,Kemtech Impex\nSanchit Bhadage,sanchit@example.com,Traveleo FZ LLC" });
   const kem = (await asAdmin(w, "POST", "/admin/workspaces", { slug: "kemtech", name: "Kemtech Impex", plan: "scale" })).body.workspace.id;
   await asAdmin(w, "POST", `/admin/workspaces/${ws}/funnels/install`, { pack: "travel" });
   await asAdmin(w, "POST", `/admin/workspaces/${ws}/members`, { user_id: USER_ID, role: "owner", telegram_chat_id: "555" });

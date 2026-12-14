@@ -2,6 +2,13 @@
 
 Decisions and progress, newest first.
 
+## 2026-12-15 — Sprint 7: Mindhood workspace + client zero
+- Contact import from CSV (owners and the agency): reads quotes/commas/line breaks, common headers (Name, Mobile, WhatsApp, Email, Tags), keeps other columns as extra details, matches known people by email/phone and fills gaps only, optional tag and funnel, 250 rows per call with the page looping, row-numbered problems, audited.
+- Coach pack: workshop no-show now goes to nurture.
+- Agency pack for The Coach Architect's own workspace (client zero): prospects → agency sales → client onboarding → retainer renewal.
+- Mindhood and client-zero workspaces seeded in the local preview; docs/MINDHOOD_SETUP.md; Keystone brief lists coach and agency paths and the ₹99 payment step.
+- 70 tests.
+
 ## 2026-12-15 — Sprint 6: fine-tuning + digital security
 - Migration 0004: `audit_log` (agency only), workspace `status`/`delete_after`, contact search column with a trigram index.
 - Audit log for agency changes, deletes, approval decisions, exports, workspace deletion; `GET /admin/workspaces/:id/audit` and an activity log in the console.
