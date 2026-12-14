@@ -26,3 +26,7 @@ Decisions
 15. Sanchit's email for the Traveleo invite.
 16. Mindhood high-ticket program details (kept generic as "3-month exclusive support program").
 17. Onboarding: if adding funnels fails halfway, the workspace stays half set up — fix now or later?
+18. Legal drafts (docs/legal/) — have a lawyer review them; fill in the legal entity name (needs item 14), a contact email for data requests, payment terms (7 days?), notice period (30 days?), support response time, and the courts (Pune?).
+19. Sub-processors list in the DPA — confirm the email/messaging/calling/AI providers each client uses.
+20. Should the terms gate also block changes on the server (today it blocks the dashboard screen; the records are kept either way)?
+

@@ -25,6 +25,13 @@ Phase: Digital security (Sprint 6). Legal security comes last (Sprint 10).
 | Silent changes | `audit_log` (agency-only) records every agency change, deletes, approval decisions, exports and workspace deletion |
 | Data kept after a client leaves | Closing a workspace freezes changes; 30 days later the daily 19:00 IST run deletes it and everything under it |
 
+## Legal security (Sprint 10)
+- Drafts in `docs/legal/` (served at `/legal/…`): Terms of Use, Privacy Policy, Client Service Agreement, Data Processing Terms. **Drafts for a lawyer to review** — not legal advice.
+- Everyone accepts Terms of Use + Privacy Policy; owners also accept the Client Service Agreement + Data Processing Terms for their workspace. Acceptance is stored with version, time, IP and browser (`terms_acceptances`, written by the platform only). Changing a version in `src/legal.ts` asks everyone to accept again.
+- Data requests: owners can download everything about one person (JSON) or erase them (details blanked, timeline/tasks/funnel places deleted, marked do-not-contact; payments kept for accounts). Every request is logged in `data_requests` and the audit log.
+- Retention (daily 19:00 IST run, no new schedule): outbound call records after 90 days, audit entries after 400 days, closed workspaces 30 days after closing.
+- India's DPDP Act 2023 / DPDP Rules 2025: the client is the Data Fiduciary, we are the Data Processor. Breach: tell the client without delay so they can notify the Data Protection Board (detailed report within 72 hours) and the people affected.
+
 ## Secrets (Worker secrets only — never in code, chat or the repo)
 
 `SUPABASE_SERVICE_KEY`, `SUPABASE_ANON_KEY`, `ADMIN_TOKEN`, `KEYSTONE_SHARED_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`.

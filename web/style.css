@@ -126,3 +126,5 @@ tr.click{cursor:pointer}tr.click:hover td{background:#F7F3FF}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;transition:none !important}}
 @media (max-width:760px){.gnav.mini{flex-basis:auto;width:auto;padding:10px 14px}.gnav.mini>:not(.brand):not(.glass){display:none}.gnav.mini .brand{flex-direction:row}.gnav.mini .brand .t{opacity:1;max-width:none}.gnav.mini #collapse svg{transform:rotate(-90deg)}}
 @media (max-width:760px){.shell{align-content:flex-start}}
+.legal{max-width:760px;margin:0 auto;padding:32px 20px 64px;line-height:1.6}.legal h1{margin-bottom:8px}.legal h2{margin-top:28px}.legal li{margin:4px 0}
+.gate{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(60,40,140,.18);backdrop-filter:blur(8px)}

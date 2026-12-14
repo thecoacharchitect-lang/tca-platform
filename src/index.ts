@@ -10,6 +10,7 @@
 import { bearer, jwtSub, looksLikeLiveJwt, safeEqual, verifyKeystone } from "./auth";
 import { Approvals, type Decision } from "./approvals";
 import { ASSETS, pageHeaders } from "./assets";
+import { acceptTerms, erasePerson, exportPerson, LEGAL, retention, termsStatus } from "./legal";
 import { importContacts, parseCsv, rowsToContacts, IMPORT_BATCH } from "./importer";
 import { Crm, NotFound, type Actor } from "./crm";
 import { DbError, PostgrestDb, type Db, type Row } from "./db";
@@ -186,6 +187,7 @@ interface Ctx {
   outbox: Outbox;
   bot: TelegramBot;
   token?: string;
+  headers?: Headers;
 }
 
 function makeOutbox(env: Env, deps: Deps) {
@@ -388,6 +390,55 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
     const next = offset + IMPORT_BATCH < all.length ? offset + IMPORT_BATCH : null;
     await audit(c.deps.serviceDb(c.env), { workspace_id: c.wsId, actor_kind: c.token ? "user" : "agency", actor_id: c.userId, action: "import", target: "contacts", detail: { offset, created: result.created, merged: result.merged, failed: result.failed.length } });
     return json({ ...result, total: all.length, next_offset: next });
+  }
+
+  // ── Legal: terms each person must accept ──
+  if (a === "terms" && c.token && c.userId) {
+    const [me] = await c.db.select("workspace_members", { workspace_id: c.wsId, user_id: c.userId }, { limit: 1 });
+    const service = c.deps.serviceDb(c.env);
+    if (!b && method === "GET") return json({ items: await termsStatus(service, c.wsId, c.userId, me?.role) });
+    if (b === "accept" && !d && method === "POST") {
+      const docs = (((await c.body()) ?? {}) as Row).documents;
+      if (!Array.isArray(docs) || !docs.every((x) => typeof x === "string" && x in LEGAL)) throw new ValidationError(["documents must list terms to accept"]);
+      const items = await acceptTerms(service, c.wsId, c.userId, me?.role, docs, { ip: c.headers?.get("CF-Connecting-IP"), userAgent: c.headers?.get("User-Agent") });
+      await audit(service, { workspace_id: c.wsId, actor_kind: "user", actor_id: c.userId, action: "terms.accepted", detail: { documents: docs } });
+      return json({ items });
+    }
+  }
+
+  // ── Data requests from a person in the CRM (owners and the agency) ──
+  if (a === "contacts" && b && (d === "data" || d === "erase")) {
+    if (c.actor === "automation") return fail(403, "Not for automations");
+    if (c.token) {
+      const [me] = await c.db.select("workspace_members", { workspace_id: c.wsId, user_id: c.userId ?? "" }, { limit: 1 });
+      if (me?.role !== "owner") return fail(403, "Only the workspace owner can handle data requests");
+    }
+    const service = c.deps.serviceDb(c.env);
+    await crm.get("contacts", b); // the caller must be able to see this person
+    const raw = method === "POST" ? (((await c.body()) ?? {}) as Row) : {};
+    const note = typeof raw.note === "string" ? raw.note.slice(0, 500) : null;
+    if (d === "data" && method === "GET") {
+      const bundle = await exportPerson(service, c.wsId, b);
+      await service.insert("data_requests", { workspace_id: c.wsId, kind: "access", contact_ref: b, requested_by: c.userId, note: null, done_at: new Date().toISOString() });
+      await audit(service, { workspace_id: c.wsId, actor_kind: c.token ? "user" : "agency", actor_id: c.userId, action: "data_request.access", target: `contacts/${b}` });
+      return new Response(JSON.stringify(bundle, null, 2), { headers: { ...API_HEADERS, "Content-Type": "application/json; charset=utf-8", "Content-Disposition": `attachment; filename="person-${b.slice(0, 8)}.json"` } });
+    }
+    if (d === "erase" && method === "POST") {
+      const removed = await erasePerson(service, c.wsId, b);
+      if (!removed.already) {
+        await service.insert("data_requests", { workspace_id: c.wsId, kind: "erasure", contact_ref: b, requested_by: c.userId, note, done_at: new Date().toISOString() });
+        await audit(service, { workspace_id: c.wsId, actor_kind: c.token ? "user" : "agency", actor_id: c.userId, action: "data_request.erasure", target: `contacts/${b}`, detail: removed });
+      }
+      return json({ erased: true, removed });
+    }
+    return fail(405, "Method not allowed");
+  }
+  if (a === "data-requests" && !b && method === "GET") {
+    if (c.token) {
+      const [me] = await c.db.select("workspace_members", { workspace_id: c.wsId, user_id: c.userId ?? "" }, { limit: 1 });
+      if (me?.role !== "owner") return fail(403, "Owners only");
+    }
+    return json({ items: await c.deps.serviceDb(c.env).select("data_requests", { workspace_id: c.wsId }, { order: { column: "done_at" }, limit: 200 }) });
   }
 
   // ── Contact search on the server ──
@@ -644,6 +695,12 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
       return new Response(asset.body, { headers: pageHeaders(asset.type, env.SUPABASE_URL) });
     }
 
+    if (method === "GET" && parts[0] === "legal" && parts.length === 2) {
+      const asset = ASSETS[`legal/${parts[1]}`];
+      if (!asset) return fail(404, "Not found");
+      return new Response(asset.body, { headers: pageHeaders(asset.type, env.SUPABASE_URL) });
+    }
+
     // ── Client dashboard API ──
     if (parts[0] === "api") {
       const token = bearer(req);
@@ -656,7 +713,7 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
       if (parts[1] === "w" && isUuid(parts[2])) {
         const outbox = makeOutbox(env, deps);
         return await workspaceRoute(
-          { env, deps, db, wsId: parts[2].toLowerCase(), actor: "user", userId: jwtSub(token), url, method, body: async () => parseJson(await readBody(req)), outbox, bot: makeBot(env, deps, outbox), token },
+          { env, deps, db, wsId: parts[2].toLowerCase(), actor: "user", userId: jwtSub(token), url, method, body: async () => parseJson(await readBody(req)), outbox, bot: makeBot(env, deps, outbox), token, headers: req.headers },
           parts.slice(3),
         );
       }
@@ -734,6 +791,7 @@ export default {
     const outbox = makeOutbox(env, defaultDeps);
     await makeBot(env, defaultDeps, outbox).dailySummary();
     await purgeClosed(defaultDeps.serviceDb(env));
+    await retention(defaultDeps.serviceDb(env));
   },
 };
 

@@ -31,6 +31,8 @@ export interface Db {
   count(table: string, filters: Filters): Promise<number>;
   /** Deletes rows matching all filters (agency/system only). */
   deleteWhere(table: string, filters: Filters): Promise<number>;
+  /** Deletes rows whose `column` is earlier than `before` (retention clean-up, service only). */
+  deleteBefore(table: string, column: string, before: string): Promise<number>;
 }
 
 /** Keeps search text to letters, digits and a few symbols, so it can't change the query. */
@@ -168,6 +170,15 @@ export class PostgrestDb implements Db {
     return Number.isFinite(n) ? n : 0;
   }
 
+  async deleteBefore(table: string, column: string, before: string): Promise<number> {
+    if (!/^[a-z_]+$/.test(column) || Number.isNaN(Date.parse(before))) throw new DbError("Bad retention filter", 400);
+    const p = new URLSearchParams();
+    p.append(column, `lt.${before}`);
+    p.set("select", "id");
+    const rows = await this.send("DELETE", this.endpoint(table, p), undefined, "return=representation");
+    return Array.isArray(rows) ? rows.length : 0;
+  }
+
   async deleteWhere(table: string, filters: Filters): Promise<number> {
     if (!Object.keys(filters).length) throw new DbError("Refusing a delete without filters", 400);
     const rows = await this.send("DELETE", this.endpoint(table, PostgrestDb.filterParams(filters)), undefined, "return=representation");
@@ -271,6 +282,13 @@ export class MemoryDb implements Db {
 
   async count(table: string, filters: Filters): Promise<number> {
     return this.t(table).filter((r) => MemoryDb.matches(r, filters)).length;
+  }
+
+  async deleteBefore(table: string, column: string, before: string): Promise<number> {
+    const rows = this.t(table);
+    const keep = rows.filter((r) => !(r[column] && Date.parse(r[column]) < Date.parse(before)));
+    this.tables.set(table, keep);
+    return rows.length - keep.length;
   }
 
   async deleteWhere(table: string, filters: Filters): Promise<number> {

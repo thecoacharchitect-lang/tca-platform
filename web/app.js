@@ -353,14 +353,17 @@
           h("h3", { text: "Download your data" }),
           h("p", { class: "muted", text: "A spreadsheet (CSV) of each record type. Only the workspace owner can download." }),
           h("div", { class: "row", style: "flex-wrap:wrap" }, ["contacts", "companies", "deals", "orders", "quotes", "payments", "tickets", "activities"].map((t) =>
-            h("button", { class: "btn small", type: "button", onclick: () => download(t) }, t[0].toUpperCase() + t.slice(1))))));
+            h("button", { class: "btn small", type: "button", onclick: () => download(t) }, t[0].toUpperCase() + t.slice(1))))),
+        h("div", { class: "card", style: "max-width:560px;margin-top:16px" },
+          h("h3", { text: "Agreements" }),
+          h("ul", {}, [["Terms of Use", "/legal/terms-of-use"], ["Privacy Policy", "/legal/privacy-policy"], ["Client Service Agreement", "/legal/client-agreement"], ["Data Processing Terms", "/legal/dpa"]].map(([t, u]) => h("li", {}, h("a", { href: u, target: "_blank", rel: "noopener noreferrer", text: t }))))));
     },
   };
 
-  async function download(type) {
+  async function download(type, path) {
     try {
       await refreshIfNeeded();
-      const r = await fetch(`/api/w/${S.ws.id}/export/${type}`, { headers: { Authorization: `Bearer ${S.token}` } });
+      const r = await fetch(`/api/w/${S.ws.id}${path || `/export/${type}`}`, { headers: { Authorization: `Bearer ${S.token}` } });
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || `Error ${r.status}`); }
       const name = (r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] || `${type}.csv`;
       const url = URL.createObjectURL(await r.blob());
@@ -369,6 +372,29 @@
       setTimeout(() => URL.revokeObjectURL(url), 5000);
       toast(`Downloaded ${name}`);
     } catch (err) { toast(err.message); }
+  }
+
+  // Terms each person must accept before working in a workspace (owners also accept the client agreement).
+  async function checkTerms() {
+    let items;
+    try { items = (await wsApi("GET", "/terms")).items; } catch { return; }
+    const open = items.filter((t) => !t.accepted);
+    document.getElementById("termsGate")?.remove();
+    if (!open.length) return;
+    const tick = h("input", { type: "checkbox", id: "termsTick" });
+    const btn = h("button", { class: "btn primary", type: "button", disabled: true }, "Accept and continue");
+    tick.addEventListener("change", () => { btn.disabled = !tick.checked; });
+    btn.addEventListener("click", async () => {
+      try { await wsApi("POST", "/terms/accept", { documents: open.map((t) => t.document) }); gate.remove(); toast("Thank you"); } catch (err) { toast(err.message); }
+    });
+    const gate = h("div", { id: "termsGate", class: "gate", role: "dialog", "aria-modal": "true", "aria-labelledby": "termsTitle" },
+      h("div", { class: "card", style: "max-width:520px;width:100%" },
+        h("h2", { id: "termsTitle", text: "Before you continue" }),
+        h("p", { class: "muted", text: `Please read and accept${S.ws ? ` for ${S.ws.name}` : ""}:` }),
+        h("ul", {}, open.map((t) => h("li", {}, h("a", { href: t.url, target: "_blank", rel: "noopener noreferrer", text: t.title }), ` (version ${t.version})`))),
+        h("label", { class: "row", style: "gap:10px;margin:14px 0", for: "termsTick" }, tick, h("span", { text: "I have read these and accept them." })),
+        btn));
+    document.body.append(gate);
   }
 
   async function decide(a, decision, card, note) {
@@ -469,6 +495,13 @@
           if (!note.value.trim()) return;
           try { await wsApi("POST", "/activities", { contact_id: c.id, kind: "note.added", summary: note.value.trim().slice(0, 500) }); contactDrawer(id); } catch (err) { toast(err.message); }
         } }, note, h("div", {}, h("button", { class: "btn small", type: "submit" }, "Add note"))),
+        c.erased_at ? null : h("details", { style: "margin:0 0 14px" }, h("summary", { class: "muted", text: "Data request from this person (owners)" }),
+          h("div", { class: "row", style: "margin-top:8px;flex-wrap:wrap" },
+            h("button", { class: "btn small", type: "button", onclick: () => download("person", `/contacts/${c.id}/data`) }, "Download their data"),
+            h("button", { class: "btn small", type: "button", onclick: async () => {
+              if (!confirm(`Erase ${c.full_name}? Their details, timeline and tasks are deleted for good; payments stay for your accounts. This can't be undone.`)) return;
+              try { await wsApi("POST", `/contacts/${c.id}/erase`, { note: "Requested by the person" }); toast("Erased"); $("drawer").classList.add("hidden"); go(S.view); } catch (err) { toast(err.message); }
+            } }, "Erase this person"))),
         h("ul", { class: "tl" }, tl.map((a) => h("li", {}, h("div", { text: a.summary }), h("div", { class: "muted", text: `${when(a.occurred_at)} · ${a.actor}` })))));
     } catch (err) { openDrawer(h("p", { text: err.message })); }
   }
@@ -491,11 +524,12 @@
       const saved = localStorage.getItem("tca.ws");
       S.ws = items.find((w) => w.id === saved) || items[0];
       $("wsPick").replaceChildren(...items.map((w) => h("option", { value: w.id, selected: w.id === S.ws.id ? true : null, text: w.name })));
-      $("wsPick").onchange = (e) => { S.ws = S.wsList.find((w) => w.id === e.target.value); try { localStorage.setItem("tca.ws", S.ws.id); } catch { /* private mode */ } go(S.view); };
+      $("wsPick").onchange = (e) => { S.ws = S.wsList.find((w) => w.id === e.target.value); try { localStorage.setItem("tca.ws", S.ws.id); } catch { /* private mode */ } go(S.view); checkTerms(); };
       $("login").classList.add("hidden");
       $("shell").classList.remove("hidden");
       wsApi("GET", "/approvals").then((r) => { S.pending = r.items.length; renderMenu(S.pending); }).catch(() => {});
       go("journey");
+      checkTerms();
     } catch (err) { showLogin(); $("loginMsg").textContent = err.message; }
   }
   start();

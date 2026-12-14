@@ -2,6 +2,13 @@
 
 Decisions and progress, newest first.
 
+## 2026-12-15 — Sprint 10: legal security
+- Migration 0006: `terms_acceptances` (platform-written, one per version), `data_requests`, `contacts.erased_at`.
+- Drafts for lawyer review: Terms of Use, Privacy Policy, Client Service Agreement, Data Processing Terms (DPDP roles, 72-hour breach help, sub-processors, 30-day deletion), served at `/legal/…`.
+- Dashboard: "Before you continue" acceptance gate (owners 4 documents, others 2), agreement links in settings, per-person "Download their data" / "Erase this person".
+- Retention in the existing daily run: dispatch records 90 days, audit 400 days.
+- 88 tests; 0001–0006 run twice on Postgres; members read only their own acceptances, only owners see data requests.
+
 ## 2026-12-15 — Sprint 9: Kemtech sales + order operations
 - Trading pack complete: B2B sales (RFQ → Quotation → Negotiation → PO), Order fulfilment (Production → QC → Dispatch → Invoiced → Paid), Account care (feedback, 60-day reorder reminder); prospecting `interested` and nurture `buying_signal` lead into sales.
 - Export documents checklist at Dispatch (6 tasks); RFQ checklist; QC and production tasks.
