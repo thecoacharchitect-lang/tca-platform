@@ -25,7 +25,16 @@ export interface Db {
   selectIn(table: string, filters: Filters, column: string, values: string[]): Promise<Row[]>;
   /** Updates rows matching all filters (e.g. id + status, so a stale update changes nothing). */
   updateWhere(table: string, filters: Filters, patch: Row): Promise<Row[]>;
+  /** Contacts whose name, email or phone contains `q` (case-insensitive). */
+  searchContacts(workspaceId: string, q: string, limit: number): Promise<Row[]>;
+  /** How many rows match, without reading them. */
+  count(table: string, filters: Filters): Promise<number>;
+  /** Deletes rows matching all filters (agency/system only). */
+  deleteWhere(table: string, filters: Filters): Promise<number>;
 }
+
+/** Keeps search text to letters, digits and a few symbols, so it can't change the query. */
+export const cleanSearch = (q: string) => q.toLowerCase().replace(/[^\p{L}\p{N}@.+\- ]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60);
 
 export class DbError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) {
@@ -138,6 +147,32 @@ export class PostgrestDb implements Db {
     if (!Object.keys(filters).length) throw new DbError("Refusing an update without filters", 400);
     return this.send("PATCH", this.endpoint(table, PostgrestDb.filterParams(filters)), patch, "return=representation");
   }
+
+  async searchContacts(workspaceId: string, q: string, limit: number): Promise<Row[]> {
+    const term = cleanSearch(q);
+    const p = PostgrestDb.filterParams({ workspace_id: workspaceId });
+    if (term) p.append("search_text", `ilike.*${term.replace(/\s+/g, "*")}*`);
+    p.set("select", "*");
+    p.set("order", "created_at.desc");
+    p.set("limit", String(Math.min(Math.max(limit, 1), 200)));
+    return this.send("GET", this.endpoint("contacts", p));
+  }
+
+  async count(table: string, filters: Filters): Promise<number> {
+    const p = PostgrestDb.filterParams(filters);
+    p.set("select", "id");
+    const res = await this.fetcher(this.endpoint(table, p), { method: "HEAD", headers: this.headers({ Prefer: "count=exact" }) });
+    if (!res.ok) throw new DbError(`Database error ${res.status}`, res.status >= 500 ? 502 : res.status);
+    const range = res.headers.get("Content-Range") ?? "";
+    const n = Number(range.split("/")[1]);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  async deleteWhere(table: string, filters: Filters): Promise<number> {
+    if (!Object.keys(filters).length) throw new DbError("Refusing a delete without filters", 400);
+    const rows = await this.send("DELETE", this.endpoint(table, PostgrestDb.filterParams(filters)), undefined, "return=representation");
+    return rows.length;
+  }
 }
 
 /** In-memory database for tests. No row-level security: tests of access go through the route layer. */
@@ -214,6 +249,36 @@ export class MemoryDb implements Db {
     return this.t(table)
       .filter((r) => MemoryDb.matches(r, filters) && set.has(String(r[column])))
       .map((r) => ({ ...r }));
+  }
+
+  async searchContacts(workspaceId: string, q: string, limit: number): Promise<Row[]> {
+    const parts = cleanSearch(q).split(/\s+/).filter(Boolean);
+    return this.t("contacts")
+      .filter((r) => r.workspace_id === workspaceId)
+      .filter((r) => {
+        const text = `${r.full_name ?? ""} ${r.email ?? ""} ${r.phone ?? ""}`.toLowerCase();
+        let at = 0;
+        for (const p of parts) {
+          const i = text.indexOf(p, at);
+          if (i < 0) return false;
+          at = i + p.length;
+        }
+        return true;
+      })
+      .slice(0, limit)
+      .map((r) => ({ ...r }));
+  }
+
+  async count(table: string, filters: Filters): Promise<number> {
+    return this.t(table).filter((r) => MemoryDb.matches(r, filters)).length;
+  }
+
+  async deleteWhere(table: string, filters: Filters): Promise<number> {
+    const rows = this.t(table);
+    const keep = rows.filter((r) => !MemoryDb.matches(r, filters));
+    const n = rows.length - keep.length;
+    this.tables.set(table, keep);
+    return n;
   }
 
   async updateWhere(table: string, filters: Filters, patch: Row): Promise<Row[]> {

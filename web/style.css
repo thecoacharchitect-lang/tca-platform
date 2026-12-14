@@ -124,3 +124,5 @@ tr.click{cursor:pointer}tr.click:hover td{background:#F7F3FF}
 .login .card{width:min(420px,100%);display:flex;flex-direction:column;gap:14px;animation:enter .8s var(--ease) both}
 @media (max-width:760px){.gnav{position:relative;top:0;height:auto;min-height:0;flex:1 1 100%;width:auto;margin:12px;transform:none}.gnav .foot{margin-top:8px}main{padding:16px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;transition:none !important}}
+@media (max-width:760px){.gnav.mini{flex-basis:auto;width:auto;padding:10px 14px}.gnav.mini>:not(.brand):not(.glass){display:none}.gnav.mini .brand{flex-direction:row}.gnav.mini .brand .t{opacity:1;max-width:none}.gnav.mini #collapse svg{transform:rotate(-90deg)}}
+@media (max-width:760px){.shell{align-content:flex-start}}

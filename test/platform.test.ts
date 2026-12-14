@@ -30,7 +30,7 @@ describe("access", () => {
   });
 
   it("rejects a wrong admin token", async () => {
-    expect((await call("GET", "/admin/workspaces", undefined, { Authorization: "Bearer admin-secreT" })).status).toBe(401);
+    expect((await call("GET", "/admin/workspaces", undefined, { Authorization: "Bearer admin-secret-for-tests-0123456789abcdeF" })).status).toBe(401);
     expect(safeEqual("abc", "abc")).toBe(true);
     expect(safeEqual("abc", "abcd")).toBe(false);
   });

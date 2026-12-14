@@ -36,6 +36,7 @@ export interface Env {
   APP_URL?: string;
   DISPATCH_QUEUE?: Queue;
   FUNNEL_TIMER?: DurableObjectNamespace;
+  RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> };
 }
 
 /** Lets tests swap the outside world. */
@@ -50,6 +51,10 @@ export interface Deps {
   authUser(env: Env, token: string): Promise<{ id: string; email?: string } | null>;
   /** Invites a person by email (Supabase sends the email) and returns their user id. */
   inviteUser(env: Env, email: string): Promise<string>;
+  /** A person's email, for the agency console (service key). */
+  lookupUser(env: Env, id: string): Promise<{ email?: string } | null>;
+  /** True when this key may make another request now. */
+  allow(env: Env, key: string): Promise<boolean>;
 }
 
 const defaultDeps: Deps = {
@@ -75,7 +80,39 @@ const defaultDeps: Deps = {
     if (!res.ok || !u?.id) throw new ValidationError([`could not invite ${email}: ${u?.msg ?? u?.error_description ?? res.status}`]);
     return u.id;
   },
+  async lookupUser(env, id) {
+    const res = await fetch(`${env.SUPABASE_URL.replace(/\/+$/, "")}/auth/v1/admin/users/${encodeURIComponent(id)}`, { headers: { apikey: env.SUPABASE_SERVICE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}` } });
+    if (!res.ok) return null;
+    const u = (await res.json()) as Row;
+    return { email: u?.email };
+  },
+  async allow(env, key) {
+    if (!env.RATE_LIMITER) return true;
+    return (await env.RATE_LIMITER.limit({ key })).success;
+  },
 };
+
+/** Writes one audit entry. Never blocks the request if it fails. */
+export async function audit(db: Db, e: { workspace_id?: string | null; actor_kind: string; actor_id?: string | null; action: string; target?: string | null; detail?: Row }): Promise<void> {
+  try {
+    await db.insert("audit_log", { workspace_id: e.workspace_id ?? null, actor_kind: e.actor_kind, actor_id: e.actor_id ?? null, action: e.action, target: e.target ?? null, detail: e.detail ?? {}, at: new Date().toISOString() });
+  } catch (err) {
+    console.error("audit failed", err instanceof Error ? err.message : err);
+  }
+}
+
+const CSV_TYPES: Record<string, string> = { contacts: "contacts", companies: "companies", deals: "deals", orders: "orders", tickets: "tickets", quotes: "quotes", payments: "payments", activities: "activities" };
+
+/** CSV with formula-injection protection (cells starting with = + - @ are quoted with a leading apostrophe). */
+export function toCsv(rows: Row[]): string {
+  const cols = [...new Set(rows.flatMap((r) => Object.keys(r)))].filter((c) => c !== "search_text");
+  const cell = (v: unknown) => {
+    let t = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+    if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`;
+    return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  return [cols.join(","), ...rows.map((r) => cols.map((c) => cell(r[c])).join(","))].join("\r\n");
+}
 
 const API_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -162,7 +199,9 @@ function makeBot(env: Env, deps: Deps, outbox: Outbox) {
 async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
   const { method } = c;
   const crm = new Crm(c.db, c.wsId, c.actor);
-  await crm.workspace(); // 404 when the caller can't see this workspace
+  const wsRow = await crm.workspace(); // 404 when the caller can't see this workspace
+  const isAgency = !c.token && c.actor !== "automation";
+  if (wsRow.status === "closing" && method !== "GET" && !isAgency) return fail(403, `This workspace is closing; data will be deleted after ${wsRow.delete_after}. Export it from the dashboard.`);
   const engine = () => new FunnelEngine(c.db, c.outbox, c.deps.timers(c.env), c.wsId, c.actor);
   const approvals = () => new Approvals(c.actor === "automation" || !c.token ? c.deps.serviceDb(c.env) : c.db, c.wsId, c.outbox, c.bot);
   const [a, b, d] = rest;
@@ -197,7 +236,9 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
     if (b && isUuid(b) && d === "decide" && method === "POST") {
       if (c.actor === "automation") return fail(403, "Automations cannot decide approvals");
       const body = (await c.body()) as Row;
-      return json({ approval: await approvals().decide(b, field(body, "decision") as Decision, { note: body?.note, userId: c.userId, via: "dashboard" }) });
+      const decided = await approvals().decide(b, field(body, "decision") as Decision, { note: body?.note, userId: c.userId, via: "dashboard" });
+      await audit(c.deps.serviceDb(c.env), { workspace_id: c.wsId, actor_kind: c.token ? "user" : "agency", actor_id: c.userId, action: `approval.${decided.status}`, target: decided.id });
+      return json({ approval: decided });
     }
     return fail(405, "Method not allowed");
   }
@@ -270,6 +311,25 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
   if (ent && c.token && ent.clientReadOnly && method !== "GET") return fail(403, "This is read-only here");
   if (ent && ent.noDelete && method === "DELETE") return fail(403, "These records can't be deleted");
 
+  // ── Export (owners and the agency): CSV of one record type ──
+  if (a === "export" && b && !d && method === "GET") {
+    const table = CSV_TYPES[b];
+    if (!table) return fail(404, "Unknown export");
+    if (c.actor === "automation") return fail(403, "Not for automations");
+    if (c.token) {
+      const [me] = await c.db.select("workspace_members", { workspace_id: c.wsId, user_id: c.userId ?? "" }, { limit: 1 });
+      if (me?.role !== "owner") return fail(403, "Only the workspace owner can export");
+    }
+    const rows = await c.db.select(table, { workspace_id: c.wsId }, { order: { column: table === "activities" ? "occurred_at" : "created_at" }, limit: 50000 });
+    await audit(c.deps.serviceDb(c.env), { workspace_id: c.wsId, actor_kind: c.token ? "user" : "agency", actor_id: c.userId, action: "export", target: b, detail: { rows: rows.length } });
+    return new Response(toCsv(rows), { headers: { ...API_HEADERS, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${wsRow.slug}-${b}-${new Date().toISOString().slice(0, 10)}.csv"` } });
+  }
+
+  // ── Contact search on the server ──
+  if (a === "contacts" && !b && method === "GET" && c.url.searchParams.get("q")) {
+    return json({ items: await c.db.searchContacts(c.wsId, c.url.searchParams.get("q") ?? "", Number(c.url.searchParams.get("limit") ?? "50") || 50) });
+  }
+
   // ── CRM records ──
   if (a === "activities") {
     if (!b && method === "POST") return json({ activity: await crm.addActivity(await c.body()) }, 201);
@@ -320,6 +380,7 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
   if (method === "DELETE") {
     if (c.actor === "automation") return fail(403, "Automations cannot delete records");
     await crm.remove(a, b);
+    await audit(c.deps.serviceDb(c.env), { workspace_id: c.wsId, actor_kind: c.token ? "user" : "agency", actor_id: c.userId, action: "delete", target: `${a}/${b}` });
     return noContent();
   }
   return fail(405, "Method not allowed");
@@ -388,8 +449,21 @@ async function adminRoute(env: Env, deps: Deps, req: Request, parts: string[], u
     const crm = new Crm(db, wsId, "system");
     const ws = await crm.workspace();
     const sub = parts.slice(3);
+    if (sub.length === 0 && method === "PATCH") {
+      const data = validate({ status: { type: "string", required: true, oneOf: ["active", "closing"] } }, await body());
+      const patch = data.status === "closing" ? { status: "closing", delete_after: new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10) } : { status: "active", delete_after: null };
+      const [row] = await db.updateWhere("workspaces", { id: wsId }, patch);
+      return json({ workspace: row });
+    }
+    if (sub[0] === "audit" && sub.length === 1 && method === "GET") {
+      return json({ items: await db.select("audit_log", { workspace_id: wsId }, { order: { column: "at" }, limit: 300 }) });
+    }
     if (sub[0] === "members" && sub.length === 1) {
-      if (method === "GET") return json({ items: await db.select("workspace_members", { workspace_id: wsId }) });
+      if (method === "GET") {
+        const members = await db.select("workspace_members", { workspace_id: wsId });
+        const withEmail = await Promise.all(members.map(async (m) => ({ ...m, email: (await deps.lookupUser(env, m.user_id).catch(() => null))?.email ?? null })));
+        return json({ items: withEmail });
+      }
       if (method === "POST") {
         const data = validate(MEMBER_FIELDS, await body());
         return json({ member: await db.insert("workspace_members", { ...data, workspace_id: wsId }) }, 201);
@@ -422,15 +496,15 @@ export async function overview(db: Db, now = new Date()): Promise<Row[]> {
   const out: Row[] = [];
   for (const ws of await db.select("workspaces", {}, { order: { column: "name", ascending: true } })) {
     const f = { workspace_id: ws.id };
-    const [contacts, inFunnels, approvals, requests, dispatches] = await Promise.all([
-      db.select("contacts", f, { limit: 10000 }),
-      db.select("funnel_memberships", { ...f, status: "active" }, { limit: 10000 }),
-      db.select("approvals", { ...f, status: "pending" }, { limit: 500 }),
-      db.select("change_requests", { ...f, status: "open" }, { limit: 500 }),
+    const [contacts, inFunnels, approvals, requests, failed, recent] = await Promise.all([
+      db.count("contacts", f),
+      db.count("funnel_memberships", { ...f, status: "active" }),
+      db.count("approvals", { ...f, status: "pending" }),
+      db.count("change_requests", { ...f, status: "open" }),
+      db.count("dispatches", { ...f, status: "failed" }),
       db.select("dispatches", f, { order: { column: "created_at" }, limit: 50000 }),
     ]);
-    const month = dispatches.filter((d) => Date.parse(d.created_at) >= monthStart);
-    const failed = dispatches.filter((d) => d.status === "failed").length;
+    const month = recent.filter((d) => Date.parse(d.created_at) >= monthStart);
     const limit = FAIR_USE[ws.plan] ?? null;
     out.push({
       id: ws.id,
@@ -438,10 +512,12 @@ export async function overview(db: Db, now = new Date()): Promise<Row[]> {
       name: ws.name,
       plan: ws.plan,
       kind: ws.kind,
-      contacts: contacts.length,
-      in_funnels: inFunnels.length,
-      pending_approvals: approvals.length,
-      open_requests: requests.length,
+      status: ws.status ?? "active",
+      delete_after: ws.delete_after ?? null,
+      contacts,
+      in_funnels: inFunnels,
+      pending_approvals: approvals,
+      open_requests: requests,
       failed_dispatches: failed,
       runs_this_month: month.length,
       fair_use: limit,
@@ -450,6 +526,20 @@ export async function overview(db: Db, now = new Date()): Promise<Row[]> {
     });
   }
   return out;
+}
+
+/** Deletes every workspace that is closing and past its deletion date (all its data goes with it). */
+export async function purgeClosed(db: Db, now = new Date()): Promise<string[]> {
+  const today = now.toISOString().slice(0, 10);
+  const gone: string[] = [];
+  for (const ws of await db.select("workspaces", { status: "closing" })) {
+    if (ws.delete_after && ws.delete_after < today) {
+      await db.deleteWhere("workspaces", { id: ws.id });
+      await audit(db, { workspace_id: null, actor_kind: "system", action: "workspace.deleted", target: ws.slug, detail: { id: ws.id, delete_after: ws.delete_after } });
+      gone.push(ws.slug);
+    }
+  }
+  return gone;
 }
 
 export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): Promise<Response> {
@@ -474,6 +564,7 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
     if (parts[0] === "api") {
       const token = bearer(req);
       if (!token || !looksLikeLiveJwt(token)) return fail(401, "Sign in again");
+      if (!(await deps.allow(env, `user:${jwtSub(token) ?? "?"}`))) return fail(429, "Too many requests, slow down a little");
       const db = deps.userDb(env, token);
       if (parts[1] === "me" && parts[2] === "workspaces" && parts.length === 3 && method === "GET") {
         return json({ items: await db.select("workspaces", {}, { order: { column: "name", ascending: true } }) });
@@ -490,13 +581,24 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
 
     // ── Agency console API ──
     if (parts[0] === "admin") {
+      const ip = req.headers.get("CF-Connecting-IP") ?? "local";
+      if (!(await deps.allow(env, `admin:${ip}`))) return fail(429, "Too many attempts, wait a minute");
       const token = bearer(req);
-      if (!token || !env.ADMIN_TOKEN || !safeEqual(token, env.ADMIN_TOKEN)) return fail(401, "Not allowed");
-      return await adminRoute(env, deps, req, parts, url);
+      if (!env.ADMIN_TOKEN || env.ADMIN_TOKEN.length < 32) {
+        console.error("ADMIN_TOKEN missing or shorter than 32 characters: console locked");
+        return fail(401, "Not allowed");
+      }
+      if (!token || !safeEqual(token, env.ADMIN_TOKEN)) return fail(401, "Not allowed");
+      const res = await adminRoute(env, deps, req, parts, url);
+      if (method !== "GET" && res.status < 400) {
+        await audit(deps.serviceDb(env), { workspace_id: isUuid(parts[2]) ? parts[2].toLowerCase() : null, actor_kind: "agency", action: `${method} ${url.pathname}`, detail: { status: res.status } });
+      }
+      return res;
     }
 
     // ── Keystone automations ──
     if (parts[0] === "keystone" && parts[1] === "w" && isUuid(parts[2])) {
+      if (!(await deps.allow(env, `keystone:${parts[2]}`))) return fail(429, "Too many requests");
       const text = await readBody(req);
       if (!(await verifyKeystone(req, text, env.KEYSTONE_SHARED_SECRET))) return fail(401, "Bad signature");
       const outbox = makeOutbox(env, deps);
@@ -508,6 +610,7 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
 
     // ── Telegram bot ──
     if (parts[0] === "telegram" && parts[1] === "webhook" && parts.length === 2 && method === "POST") {
+      if (!(await deps.allow(env, "telegram"))) return fail(429, "Too many requests");
       const secret = req.headers.get("X-Telegram-Bot-Api-Secret-Token") ?? "";
       if (!env.TELEGRAM_WEBHOOK_SECRET || !safeEqual(secret, env.TELEGRAM_WEBHOOK_SECRET)) return fail(401, "Not allowed");
       const update = parseJson(await readBody(req)) as Row;
@@ -522,6 +625,7 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
     if (err instanceof NotFound) return fail(404, err.message);
     if (err instanceof DbError) {
       if (err.status === 409) return fail(409, "This already exists");
+      if (err.status === 400) return fail(400, "Please check the details", { problems: [err.message] });
       if (err.status === 403 || err.status === 401) return fail(403, "Not allowed");
       console.error("db error", err.status, err.code, err.message);
       return fail(502, "Database is not answering, try again");
@@ -541,10 +645,11 @@ export default {
       msg.ack();
     }
   },
-  /** Once a day at 19:00 IST: the Telegram daily summary. */
+  /** Once a day at 19:00 IST: the Telegram daily summary, then deleting workspaces whose 30 days after closing are over. */
   async scheduled(_event: ScheduledController, env: Env) {
     const outbox = makeOutbox(env, defaultDeps);
     await makeBot(env, defaultDeps, outbox).dailySummary();
+    await purgeClosed(defaultDeps.serviceDb(env));
   },
 };
 

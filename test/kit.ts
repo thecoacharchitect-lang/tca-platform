@@ -8,7 +8,7 @@ export const env: Env = {
   SUPABASE_URL: "https://db.example",
   SUPABASE_ANON_KEY: "anon",
   SUPABASE_SERVICE_KEY: "service",
-  ADMIN_TOKEN: "admin-secret",
+  ADMIN_TOKEN: "admin-secret-for-tests-0123456789abcdef",
   KEYSTONE_URL: "https://keystone.example",
   KEYSTONE_SHARED_SECRET: "ks-secret",
   TELEGRAM_BOT_USERNAME: "TCA_client_bot",
@@ -29,11 +29,12 @@ export interface World {
   timers: { ws: string; membership: string; stage: string; due: Date }[];
   telegram: { chat: string; text: string; buttons?: any }[];
   answers: string[];
+  limits: { blocked: Set<string> };
 }
 
 export function world(): World {
   const db = new MemoryDb();
-  const w: World = { db, deps: undefined as any, sent: [], failSends: { on: false }, retries: [], timers: [], telegram: [], answers: [] };
+  const w: World = { db, deps: undefined as any, sent: [], failSends: { on: false }, retries: [], timers: [], telegram: [], answers: [], limits: { blocked: new Set() } };
   const tg: TelegramApi = {
     async send(chat, text, buttons) {
       w.telegram.push({ chat, text, buttons });
@@ -66,6 +67,8 @@ export function world(): World {
       }
     },
     inviteUser: async () => "bbbbbbbb-0000-4000-8000-000000000009",
+    lookupUser: async (_env, id) => ({ email: `${id.slice(0, 4)}@example.com` }),
+    allow: async (_env, key) => !w.limits.blocked.has(key),
   };
   return w;
 }
@@ -90,8 +93,9 @@ export async function call(w: World, method: string, path: string, body?: unknow
   return { status: res.status, body: parsed, headers: res.headers };
 }
 
-export const asUser = (w: World, m: string, p: string, b?: unknown, sub?: string) => call(w, m, p, b, { Authorization: `Bearer ${jwt(sub)}` });
-export const asAdmin = (w: World, m: string, p: string, b?: unknown) => call(w, m, p, b, { Authorization: "Bearer admin-secret" });
+export const asUser = (w: World, m: string, p: string, b?: unknown, sub?: string): ReturnType<typeof call> => call(w, m, p, b, { Authorization: `Bearer ${jwt(sub)}` });
+export const ADMIN = "admin-secret-for-tests-0123456789abcdef";
+export const asAdmin = (w: World, m: string, p: string, b?: unknown) => call(w, m, p, b, { Authorization: `Bearer ${ADMIN}` });
 export async function asKeystone(w: World, m: string, p: string, b: unknown, secret = "ks-secret", ts = String(Math.floor(Date.now() / 1000))) {
   const text = JSON.stringify(b);
   return call(w, m, p, text, { "X-Keystone-Timestamp": ts, "X-Keystone-Signature": await signKeystone(secret, ts, text) });

@@ -85,6 +85,8 @@
   });
   $("signout").addEventListener("click", signOut);
   $("collapse").addEventListener("click", () => $("gnav").classList.toggle("mini"));
+  const phone = () => matchMedia("(max-width:760px)").matches;
+  if (phone()) $("gnav").classList.add("mini");
 
   // ── menu ──
   const MENU = [
@@ -106,6 +108,7 @@
   }
   async function go(view, opts = {}) {
     S.view = view;
+    if (phone()) $("gnav").classList.add("mini");
     if (opts.funnel) S.funnel = opts.funnel;
     $("drawer").classList.add("hidden");
     renderMenu(S.pending);
@@ -145,16 +148,24 @@
     async contacts(el) {
       $("title").textContent = "Contacts";
       $("actions").append(h("button", { class: "btn primary", type: "button", onclick: () => contactForm() }, "+ New contact"));
-      const { items } = await wsApi("GET", "/contacts?limit=200");
+      let items = (await wsApi("GET", "/contacts?limit=200")).items;
       const search = h("input", { type: "search", placeholder: "Search name, email or phone", "aria-label": "Search contacts", style: "width:min(420px,100%)" });
       const body = h("tbody");
-      const paint = () => {
-        const q = search.value.trim().toLowerCase();
-        const rows = items.filter((c) => !q || [c.full_name, c.email, c.phone].some((v) => (v || "").toLowerCase().includes(q)));
+      let timer = 0, asked = 0;
+      const draw = (rows) => {
         body.replaceChildren(...rows.map((c) => h("tr", { class: "click", tabindex: "0", onclick: () => contactDrawer(c.id), onkeydown: (e) => e.key === "Enter" && contactDrawer(c.id) },
           h("td", {}, h("b", { text: c.full_name })), h("td", { text: c.email || "" }), h("td", { text: c.phone || "" }), h("td", { text: c.source || "" }),
           h("td", {}, (c.tags || []).map((t) => h("span", { class: "badge g", style: "margin-right:4px", text: t }))))));
         if (!rows.length) body.replaceChildren(h("tr", {}, h("td", { colspan: "5", class: "muted", text: "No contacts match." })));
+      };
+      const paint = () => {
+        clearTimeout(timer);
+        const q = search.value.trim();
+        if (!q) return draw(items);
+        timer = setTimeout(async () => {
+          const mine = ++asked;
+          try { const r = await wsApi("GET", `/contacts?q=${encodeURIComponent(q)}&limit=100`); if (mine === asked) draw(r.items); } catch (err) { toast(err.message); }
+        }, 250);
       };
       search.addEventListener("input", paint);
       paint();
@@ -296,9 +307,28 @@
               ? h("p", {}, "Open ", h("a", { href: r.url, target: "_blank", rel: "noopener noreferrer", text: "this Telegram link" }), ` and tap Start. It works for ${r.expires_in_minutes} minutes.`)
               : h("p", { text: `Send /start ${r.code} to the bot within ${r.expires_in_minutes} minutes.` }));
           } catch (err) { toast(err.message); }
-        } }, "Connect Telegram"), out));
+        } }, "Connect Telegram"), out),
+        h("div", { class: "card", style: "max-width:560px;margin-top:16px" },
+          h("h3", { text: "Download your data" }),
+          h("p", { class: "muted", text: "A spreadsheet (CSV) of each record type. Only the workspace owner can download." }),
+          h("div", { class: "row", style: "flex-wrap:wrap" }, ["contacts", "companies", "deals", "orders", "quotes", "payments", "tickets", "activities"].map((t) =>
+            h("button", { class: "btn small", type: "button", onclick: () => download(t) }, t[0].toUpperCase() + t.slice(1))))));
     },
   };
+
+  async function download(type) {
+    try {
+      await refreshIfNeeded();
+      const r = await fetch(`/api/w/${S.ws.id}/export/${type}`, { headers: { Authorization: `Bearer ${S.token}` } });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || `Error ${r.status}`); }
+      const name = (r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] || `${type}.csv`;
+      const url = URL.createObjectURL(await r.blob());
+      const a = h("a", { href: url, download: name });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      toast(`Downloaded ${name}`);
+    } catch (err) { toast(err.message); }
+  }
 
   async function decide(a, decision, card, note) {
     try {

@@ -41,6 +41,8 @@
   $("loginForm").addEventListener("submit", (e) => { e.preventDefault(); S.token = $("tokenIn").value.trim(); sessionStorage.setItem("tca.admin", S.token); $("tokenIn").value = ""; start(); });
   $("signout").addEventListener("click", lock);
   $("collapse").addEventListener("click", () => $("gnav").classList.toggle("mini"));
+  const phone = () => matchMedia("(max-width:760px)").matches;
+  if (phone()) $("gnav").classList.add("mini");
 
   const MENU = [
     ["clients", "Clients", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21c0-4 3-7 7-7s7 3 7 7M17 4a4 4 0 0 1 0 8M22 21c0-3-2-6-5-7"],
@@ -52,13 +54,14 @@
     $("menu").replaceChildren(...MENU.map(([key, label, d]) => h("button", { class: `nav${S.view === key ? " on" : ""}`, type: "button", "aria-current": S.view === key ? "page" : null, onclick: () => go(key) }, h("span", { class: "chip" }, icon(d)), h("span", { class: "t", text: label }))));
   }
   async function go(view) {
-    S.view = view; renderMenu(); $("drawer").classList.add("hidden"); $("actions").replaceChildren();
+    S.view = view;
+    if (phone()) $("gnav").classList.add("mini"); renderMenu(); $("drawer").classList.add("hidden"); $("actions").replaceChildren();
     const el = $("view"); el.replaceChildren(h("p", { class: "muted", text: "Loading…" }));
     try { await VIEWS[view](el); } catch (err) { el.replaceChildren(h("div", { class: "card" }, h("p", { text: err.message }))); }
   }
   function openDrawer(...kids) {
     const d = $("drawer");
-    d.replaceChildren(h("div", { class: "row", style: "justify-content:flex-end" }, h("button", { class: "btn small ghost", type: "button", onclick: () => d.classList.add("hidden") }, "Close")), ...kids);
+    d.replaceChildren(h("div", { class: "row", style: "justify-content:flex-end" }, h("button", { class: "btn small ghost", type: "button", onclick: () => d.classList.add("hidden") }, "Close")), ...kids.filter(Boolean));
     d.classList.remove("hidden");
   }
 
@@ -70,7 +73,7 @@
       $("title").textContent = `${items.length} workspace${items.length === 1 ? "" : "s"}${need ? `, ${need} need${need === 1 ? "s" : ""} you` : ""}`;
       if (!items.length) return el.replaceChildren(h("div", { class: "card" }, h("p", { text: "No workspaces yet. Create the first one." })));
       el.replaceChildren(stack(...items.map((w, i) => h("button", { class: "card pick", type: "button", style: `text-align:left;font:inherit;color:inherit;display:flex;flex-wrap:wrap;gap:18px;align-items:center;animation:enter .7s ${i * 0.07}s both`, onclick: () => workspace(w) },
-        h("div", { style: "flex:1 1 220px;min-width:0" }, h("div", { class: "row" }, h("span", { class: `dot ${w.health}`, title: w.health }), h("b", { text: w.name })), h("div", { class: "muted", text: `${w.plan} · ${w.slug}` })),
+        h("div", { style: "flex:1 1 220px;min-width:0" }, h("div", { class: "row" }, h("span", { class: `dot ${w.health}`, title: w.health }), h("b", { text: w.name })), h("div", { class: "muted", text: `${w.plan} · ${w.slug}${w.status === "closing" ? ` · closing, deleted after ${w.delete_after}` : ""}` })),
         h("div", {}, h("div", { class: "muted", text: "Contacts" }), h("b", { text: fmt(w.contacts) })),
         h("div", {}, h("div", { class: "muted", text: "In funnels" }), h("b", { text: fmt(w.in_funnels) })),
         h("div", {}, h("div", { class: "muted", text: "Approvals" }), h("b", { text: fmt(w.pending_approvals) })),
@@ -131,8 +134,9 @@
       const custom = h("textarea", { placeholder: '{"key":"booking_fulfilment","name":"Booking fulfilment","record_type":"order","kind":"operations","stages":[{"key":"booked","name":"Booked"}]}', "aria-label": "Custom funnel JSON", style: "min-height:120px;font-family:monospace;font-size:12px" });
       openDrawer(
         h("h2", { text: w.name }), h("p", { class: "muted", text: `${w.plan} plan · ${w.slug}` }),
+        w.status === "closing" ? h("p", { class: "badge r", text: `Closing · data deleted after ${w.delete_after}` }) : null,
         h("h3", { style: "margin-top:16px", text: "People" }),
-        members.length ? h("ul", {}, members.map((m) => h("li", { text: `${m.role} · ${m.user_id.slice(0, 8)}…${m.telegram_chat_id ? " · Telegram linked" : ""}` }))) : h("p", { class: "muted", text: "Nobody yet." }),
+        members.length ? h("ul", {}, members.map((m) => h("li", { text: `${m.email || m.user_id.slice(0, 8) + "…"} · ${m.role}${m.telegram_chat_id ? " · Telegram linked" : ""}` }))) : h("p", { class: "muted", text: "Nobody yet." }),
         h("form", { class: "row", onsubmit: async (e) => { e.preventDefault(); try { await api("POST", `/workspaces/${w.id}/invite`, { email: email.value, role: role.value }); toast("Invite sent"); workspace(w); } catch (err) { toast(err.message); } } }, email, role, h("button", { class: "btn small primary", type: "submit" }, "Invite")),
         h("h3", { style: "margin-top:16px", text: "Funnels" }),
         funnels.length ? h("ul", {}, funnels.map((f) => h("li", { text: `${f.name} (${f.kind}) · ${f.total} in it · ${f.stages.map((s) => s.name).join(" → ")}` }))) : h("p", { class: "muted", text: "No funnels yet." }),
@@ -142,7 +146,21 @@
           e.preventDefault();
           let def; try { def = JSON.parse(custom.value); } catch { return toast("That isn't valid JSON"); }
           try { const r = await api("POST", `/workspaces/${w.id}/funnels`, def); toast(`Created ${r.created.join(", ") || "nothing new"}`); workspace(w); } catch (err) { toast(err.message); }
-        } }, custom, h("div", {}, h("button", { class: "btn small", type: "submit" }, "Add funnel"))));
+        } }, custom, h("div", {}, h("button", { class: "btn small", type: "submit" }, "Add funnel"))),
+        h("h3", { style: "margin-top:16px", text: "Activity log" }),
+        h("button", { class: "btn small", type: "button", onclick: async (e) => {
+          try {
+            const { items } = await api("GET", `/workspaces/${w.id}/audit`);
+            e.target.replaceWith(items.length ? h("ul", { style: "max-height:220px;overflow:auto" }, items.slice(0, 50).map((a) => h("li", { text: `${new Date(a.at).toLocaleString("en-IN")} · ${a.actor_kind} · ${a.action}${a.target ? " · " + a.target : ""}` }))) : h("p", { class: "muted", text: "Nothing logged yet." }));
+          } catch (err) { toast(err.message); }
+        } }, "Show activity log"),
+        h("h3", { style: "margin-top:16px", text: "Closing" }),
+        h("p", { class: "muted", text: w.status === "closing" ? "Changes are stopped. The client can still read and download. Reopen to undo." : "Stops all changes now; the client keeps reading and downloading for 30 days, then everything is deleted." }),
+        h("button", { class: w.status === "closing" ? "btn small primary" : "btn small", type: "button", onclick: async () => {
+          const next = w.status === "closing" ? "active" : "closing";
+          if (next === "closing" && !confirm(`Close ${w.name}? All its data is deleted in 30 days.`)) return;
+          try { const r = await api("PATCH", `/workspaces/${w.id}`, { status: next }); Object.assign(w, r.workspace); toast(next === "closing" ? "Workspace closing" : "Workspace reopened"); workspace(w); } catch (err) { toast(err.message); }
+        } }, w.status === "closing" ? "Reopen workspace" : "Close workspace"));
     } catch (err) { openDrawer(h("p", { text: err.message })); }
   }
 
