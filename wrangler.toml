@@ -1,0 +1,15 @@
+# The Coach Architect platform Worker. Nothing here deploys by itself:
+# deploying needs Pankaj's approval and `wrangler deploy --env staging`.
+# Secrets (never in this file): SUPABASE_URL, SUPABASE_ANON_KEY,
+# SUPABASE_SERVICE_KEY, ADMIN_TOKEN, KEYSTONE_SHARED_SECRET.
+name = "tca-platform"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[env.staging]
+name = "tca-platform-staging"
+vars = { ENVIRONMENT = "staging" }
+
+[env.production]
+name = "tca-platform"
+vars = { ENVIRONMENT = "production" }
