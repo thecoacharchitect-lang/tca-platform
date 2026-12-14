@@ -69,6 +69,9 @@ export class Approvals {
       { status: decision, note, decided_by: opts.userId ?? null, decided_via: opts.via, decided_at: new Date().toISOString() },
     );
     if (!row) throw new ValidationError(["already decided"]);
+    // Content waiting on this approval follows the decision.
+    const contentStatus = { approved: "approved", rejected: "rejected", changes_requested: "draft" }[decision];
+    await this.db.updateWhere("content_items", { workspace_id: this.workspaceId, approval_id: row.id }, { status: contentStatus });
     const link: Row = {};
     for (const k of ["contact_id", "deal_id", "order_id"]) if (row[k]) link[k] = row[k];
     if (Object.keys(link).length) {

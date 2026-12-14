@@ -57,10 +57,14 @@ export class Crm {
     const data = validate(e.fields, input, { countryCode: await this.cc() });
     await this.checkLinks(data);
     const row = await this.db.insert(e.table, { ...data, workspace_id: this.workspaceId });
+    const noun = e.noun ?? singular(name);
+    const label = row.full_name ?? row.name ?? row.title ?? row.reference ?? (row.amount !== undefined ? `${row.currency} ${row.amount}` : "record");
     if (e.timelineKey) {
-      const label = row.full_name ?? row.name ?? row.title ?? row.reference ?? "record";
-      await this.log({ [e.timelineKey]: row.id, ...this.parentLinks(row) }, `${singular(name)}.created`, `${capital(singular(name))} added: ${label}`);
+      await this.log({ [e.timelineKey]: row.id, ...this.parentLinks(row) }, `${noun}.created`, `${capital(noun)} added: ${label}`);
+    } else if (e.logToParents && Object.keys(this.parentLinks(row)).length) {
+      await this.log(this.parentLinks(row), `${noun}.${row.status ?? "created"}`, `${capital(noun)} ${row.status ?? "added"}: ${label}`, { [`${noun}_id`]: row.id });
     }
+    await this.afterStatus(name, row, null);
     return row;
   }
 
@@ -72,6 +76,12 @@ export class Crm {
     const before = e.stageField || "status" in patch ? await this.get(name, id) : null;
     const row = await this.db.update(e.table, this.workspaceId, id, patch);
     if (!row) throw new NotFound("Record not found");
+    if (before && e.logToParents && "status" in patch && before.status !== row.status && Object.keys(this.parentLinks(row)).length) {
+      const noun = e.noun ?? singular(name);
+      const label = row.title ?? (row.amount !== undefined ? `${row.currency} ${row.amount}` : "");
+      await this.log(this.parentLinks(row), `${noun}.${row.status}`, `${capital(noun)} ${String(row.status).replace(/_/g, " ")}: ${label}`, { [`${noun}_id`]: row.id, from: before.status });
+    }
+    if (before) await this.afterStatus(name, row, before);
     if (before && e.timelineKey) {
       const links = { [e.timelineKey]: row.id, ...this.parentLinks(row) };
       const sf = e.stageField;
@@ -179,8 +189,37 @@ export class Crm {
   /** A deal's contact and an order's deal/contact also get the entry on their timelines. */
   private parentLinks(row: Row): Row {
     const links: Row = {};
-    for (const k of ["contact_id", "company_id", "deal_id"]) if (row[k]) links[k] = row[k];
+    for (const k of ["contact_id", "company_id", "deal_id", "order_id"]) if (row[k]) links[k] = row[k];
     return links;
+  }
+
+  /** A paid payment marks its quote accepted. */
+  private async afterStatus(name: string, row: Row, before: Row | null): Promise<void> {
+    if (name === "payments" && row.status === "paid" && before?.status !== "paid" && row.quote_id) {
+      await this.db.updateWhere("quotes", { workspace_id: this.workspaceId, id: row.quote_id }, { status: "accepted" });
+    }
+  }
+
+  /** Records a provider payment once: the same provider reference twice returns the first one. */
+  async recordPayment(input: unknown): Promise<{ payment: Row; duplicate: boolean }> {
+    const data = validate(Crm.entity("payments").fields, input);
+    if (data.provider && data.provider_ref) {
+      const [existing] = await this.db.select("payments", { workspace_id: this.workspaceId, provider: String(data.provider), provider_ref: String(data.provider_ref) }, { limit: 1 });
+      if (existing) {
+        if (data.status && data.status !== existing.status) return { payment: await this.update("payments", existing.id, { status: data.status, ...(data.paid_at ? { paid_at: data.paid_at } : {}) }), duplicate: true };
+        return { payment: existing, duplicate: true };
+      }
+    }
+    if (data.status === "paid" && !data.paid_at) (input as Row).paid_at = new Date().toISOString();
+    try {
+      return { payment: await this.create("payments", input), duplicate: false };
+    } catch (err) {
+      if (err instanceof DbError && err.status === 409 && data.provider_ref) {
+        const [existing] = await this.db.select("payments", { workspace_id: this.workspaceId, provider: String(data.provider), provider_ref: String(data.provider_ref) }, { limit: 1 });
+        if (existing) return { payment: existing, duplicate: true };
+      }
+      throw err;
+    }
   }
 
   /** Linked records must exist in the same workspace (stops cross-workspace links). */
@@ -191,6 +230,7 @@ export class Crm {
       ["deal_id", "deals"],
       ["order_id", "orders"],
     ];
+    if (typeof data.quote_id === "string") links.push(["quote_id", "quotes"]);
     for (const [col, table] of links) {
       const v = data[col];
       if (typeof v !== "string") continue;

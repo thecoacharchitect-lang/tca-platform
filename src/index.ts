@@ -15,9 +15,10 @@ import { DbError, PostgrestDb, type Db, type Row } from "./db";
 import { FunnelEngine, RECORD_TABLES, type WaitTimers } from "./funnels";
 import { KeystoneSender, Outbox, type RetryScheduler, type Sender } from "./outbox";
 import { DurableTimers, QueueRetries } from "./runtime";
-import { isUuid, validate, ValidationError, type Field } from "./schema";
+import { ENTITIES, isUuid, validate, ValidationError, type Field } from "./schema";
 import { BotApi, TelegramBot, type TelegramApi } from "./telegram";
 import { checkDef, installFunnels, PACKS } from "./templates";
+import { report, upsertMetrics } from "./reports";
 
 export { FunnelTimer } from "./runtime";
 
@@ -232,6 +233,43 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
     return json({ sent_to: await c.bot.notify(c.wsId, field(body, "text"), link) });
   }
 
+  // ── Lead intake (Keystone): add or merge the contact and put it into a funnel, in one call ──
+  if (a === "leads" && !b && method === "POST") {
+    if (c.actor !== "automation") return fail(403, "Only automations send leads");
+    const body = ((await c.body()) ?? {}) as Row;
+    const { funnel = "lead", stage, ...fields } = body;
+    if (typeof funnel !== "string" || (stage !== undefined && typeof stage !== "string")) throw new ValidationError(["funnel and stage must be text"]);
+    const r = await crm.upsertContact(fields);
+    let membership: Row | null = null;
+    let note: string | null = null;
+    try {
+      membership = await engine().enter(funnel, r.contact.id, stage);
+    } catch (err) {
+      if (!(err instanceof ValidationError)) throw err;
+      note = err.problems.join("; ");
+    }
+    return json({ contact: r.contact, merged: r.merged, membership, note }, r.merged ? 200 : 201);
+  }
+
+  // ── Ad metrics (Keystone) and reports ──
+  if (a === "metrics" && !b && method === "POST") {
+    if (c.actor !== "automation" && c.token) return fail(403, "Metrics come from automations");
+    return json({ items: await upsertMetrics(c.deps.serviceDb(c.env), c.wsId, await c.body()) });
+  }
+  if (a === "reports" && !b && method === "GET") {
+    return json(await report(c.db, c.wsId, Number(c.url.searchParams.get("days") ?? "30") || 30));
+  }
+
+  // ── Payments: recorded once per provider reference, by Keystone or the agency ──
+  if (a === "payments" && !b && method === "POST") {
+    if (c.token) return fail(403, "Payments are recorded from the payment provider");
+    const r = await crm.recordPayment(await c.body());
+    return json({ item: r.payment, duplicate: r.duplicate }, r.duplicate ? 200 : 201);
+  }
+  const ent = ENTITIES[a];
+  if (ent && c.token && ent.clientReadOnly && method !== "GET") return fail(403, "This is read-only here");
+  if (ent && ent.noDelete && method === "DELETE") return fail(403, "These records can't be deleted");
+
   // ── CRM records ──
   if (a === "activities") {
     if (!b && method === "POST") return json({ activity: await crm.addActivity(await c.body()) }, 201);
@@ -313,6 +351,28 @@ async function adminRoute(env: Env, deps: Deps, req: Request, parts: string[], u
     const [row] = await db.updateWhere("change_requests", { id: parts[2] }, data);
     if (!row) throw new NotFound("Request not found");
     return json({ request: row });
+  }
+  if (parts[1] === "onboard" && parts.length === 2 && method === "POST") {
+    const spec = (await body()) as Row;
+    const data = validate(WORKSPACE_FIELDS, spec?.workspace);
+    if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(String(data.slug))) throw new ValidationError(["slug must be lower-case letters, numbers and dashes"]);
+    const packKey = spec?.pack as string | undefined;
+    if (packKey !== undefined && !PACKS[packKey]) throw new ValidationError(["unknown pack"]);
+    const extra = Array.isArray(spec?.funnels) ? spec.funnels.map(checkDef) : [];
+    const invites = Array.isArray(spec?.invites) ? spec.invites.map((i: unknown) => validate({ email: { type: "email", required: true }, role: { type: "string", required: true, oneOf: ROLES } }, i)) : [];
+    const ws = await db.insert("workspaces", data);
+    const funnels = await installFunnels(db, ws, [...(packKey ? PACKS[packKey].funnels : []), ...extra]);
+    const members: Row[] = [];
+    const problems: string[] = [];
+    for (const inv of invites) {
+      try {
+        const userId = await deps.inviteUser(env, String(inv.email));
+        members.push(await db.insert("workspace_members", { workspace_id: ws.id, user_id: userId, role: inv.role }));
+      } catch (err) {
+        problems.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+    return json({ workspace: ws, funnels, members, problems }, 201);
   }
   if (parts[1] === "workspaces" && parts.length === 2) {
     if (method === "GET") return json({ items: await db.select("workspaces", {}, { order: { column: "name", ascending: true } }) });

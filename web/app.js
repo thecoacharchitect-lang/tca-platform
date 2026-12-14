@@ -91,7 +91,10 @@
     ["journey", "Journey", "M3 12h4l3-8 4 16 3-8h4"],
     ["contacts", "Contacts", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21c0-4 3-7 7-7s7 3 7 7M17 4a4 4 0 0 1 0 8M22 21c0-3-2-6-5-7"],
     ["pipelines", "Pipelines", "M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v6h-4z"],
+    ["quotes", "Quotes & payments", "M3 6h18v13H3zM3 10h18"],
+    ["content", "Content", "M4 5h16v14H4zM8 9h8M8 13h5"],
     ["approvals", "Approvals", "M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"],
+    ["reports", "Reports", "M4 20V10M10 20V4M16 20v-7M22 20H2"],
     ["requests", "Change requests", "M12 5v14M5 12h14"],
     ["settings", "Telegram & settings", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M4 12h2M18 12h2M12 4v2M12 18v2"],
   ];
@@ -212,6 +215,56 @@
             h("button", { class: "btn small ghost", type: "button", onclick: () => decide(a, "rejected", card) }, "Reject")));
         return card;
       })));
+    },
+
+    async quotes(el) {
+      $("title").textContent = "Quotes & payments";
+      const [{ items: qs }, { items: ps }] = await Promise.all([wsApi("GET", "/quotes?limit=100"), wsApi("GET", "/payments?limit=100")]);
+      const money = (cur, n) => `${cur} ${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+      const qTable = h("table", {}, h("thead", {}, h("tr", {}, ["Quote", "Total", "Status", "Valid until", ""].map((t) => h("th", { text: t })))),
+        h("tbody", {}, qs.length ? qs.map((q) => h("tr", {}, h("td", {}, h("b", { text: q.title })), h("td", { text: money(q.currency, q.total) }), h("td", {}, h("span", { class: `badge ${q.status === "accepted" ? "" : "v"}`, text: q.status })), h("td", { class: "muted", text: q.valid_until || "" }),
+          h("td", {}, q.document_url ? h("a", { href: q.document_url, target: "_blank", rel: "noopener noreferrer", text: "Open" }) : null, q.payment_link_url ? h("span", {}, " · ", h("a", { href: q.payment_link_url, target: "_blank", rel: "noopener noreferrer", text: "Payment link" })) : null))) : h("tr", {}, h("td", { colspan: "5", class: "muted", text: "No quotes yet." }))));
+      const pTable = h("table", {}, h("thead", {}, h("tr", {}, ["Amount", "Status", "Provider", "Paid"].map((t) => h("th", { text: t })))),
+        h("tbody", {}, ps.length ? ps.map((p) => h("tr", {}, h("td", {}, h("b", { text: money(p.currency, p.amount) })), h("td", {}, h("span", { class: `badge ${p.status === "paid" ? "" : p.status === "failed" ? "o" : "v"}`, text: p.status })), h("td", { class: "muted", text: p.provider || "" }), h("td", { class: "muted", text: when(p.paid_at) }))) : h("tr", {}, h("td", { colspan: "4", class: "muted", text: "No payments yet." }))));
+      el.replaceChildren(h("h3", { text: "Quotes" }), h("div", { class: "wrap" }, qTable), h("h3", { style: "margin-top:18px", text: "Payments" }), h("div", { class: "wrap" }, pTable));
+    },
+
+    async content(el) {
+      $("title").textContent = "Content calendar";
+      const { items } = await wsApi("GET", "/content?limit=200");
+      const sorted = [...items].sort((a, b) => String(a.scheduled_for || "9").localeCompare(String(b.scheduled_for || "9")));
+      if (!sorted.length) return el.replaceChildren(h("div", { class: "card" }, h("p", { text: "No content planned yet." })));
+      const tone = { approved: "", published: "", pending_approval: "o", draft: "g", failed: "o", rejected: "g" };
+      el.replaceChildren(h("div", { class: "grid" }, sorted.map((c) => h("div", { class: "card" },
+        h("div", { class: "row", style: "justify-content:space-between" }, h("span", { class: "kind", text: c.channel }), h("span", { class: `badge ${tone[c.status] ?? "v"}`, text: c.status.replace("_", " ") })),
+        h("h3", { style: "margin:6px 0", text: c.title }),
+        h("div", { class: "muted", text: c.scheduled_for ? when(c.scheduled_for) : "Not scheduled" }),
+        c.caption ? h("p", { class: "muted", style: "white-space:pre-wrap", text: c.caption.slice(0, 280) }) : null,
+        c.status === "pending_approval" ? h("button", { class: "btn small primary", type: "button", onclick: () => go("approvals") }, "Review in approvals") : null,
+        c.published_url ? h("a", { href: c.published_url, target: "_blank", rel: "noopener noreferrer", text: "View post" }) : null))));
+    },
+
+    async reports(el) {
+      $("title").textContent = "Reports";
+      const days = S.days || 30;
+      const pick = h("select", { "aria-label": "Period", onchange: (e) => { S.days = Number(e.target.value); go("reports"); } }, [7, 30, 90].map((d) => h("option", { value: String(d), selected: d === days ? true : null, text: `Last ${d} days` })));
+      $("actions").append(pick);
+      const r = await wsApi("GET", `/reports?days=${days}`);
+      const money = (o) => Object.entries(o || {}).map(([c, n]) => `${c} ${Number(n).toLocaleString("en-IN")}`).join(" · ") || "0";
+      const tile = (label, value, note) => { const v = h("div", { style: "font:600 30px 'Space Grotesk',sans-serif", text: "0" }); typeof value === "number" ? countUp(v, value) : (v.textContent = value); return h("div", { class: "card" }, h("div", { class: "muted", text: label }), v, note ? h("div", { class: "muted", text: note }) : null); };
+      const maxDay = Math.max(1, ...r.leads.by_day.map((d) => d.count));
+      const chart = h("div", { class: "card" }, h("h3", { text: "New leads per day" }),
+        h("div", { class: "spark", role: "img", "aria-label": `New leads per day, ${r.leads.total} in total` }, r.leads.by_day.map((d) => h("span", { title: `${d.day}: ${d.count}`, style: `height:${Math.max(2, Math.round((d.count / maxDay) * 100))}%` }))));
+      const sources = Object.entries(r.leads.by_source).sort((a, b) => b[1] - a[1]);
+      const maxSrc = Math.max(1, ...sources.map((s) => s[1]));
+      const srcCard = h("div", { class: "card" }, h("h3", { text: "Where leads came from" }), h("div", { class: "stages" }, sources.length ? sources.map(([s, n], i) => h("div", { class: "stage-row" }, h("span", { class: "muted", text: s.replace(/_/g, " ") }), h("span", { class: "track" }, h("span", { class: `bar s${Math.min(i, 2)}`, style: `width:${Math.max(6, Math.round((n / maxSrc) * 100))}%` })), h("b", { text: fmt(n) }))) : h("p", { class: "muted", text: "No leads in this period." })));
+      const funnelCard = h("div", { class: "card" }, h("h3", { text: "Funnels" }), h("div", { class: "wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Funnel", "Entered", "In it now", "Outcomes"].map((t) => h("th", { text: t })))),
+        h("tbody", {}, r.funnels.map((f) => h("tr", {}, h("td", {}, h("b", { text: f.name })), h("td", { text: fmt(f.entered) }), h("td", { text: fmt(f.active) }), h("td", { class: "muted", text: Object.entries(f.exits).map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(" · ") || "—" })))))));
+      const adsCard = r.ads.length ? h("div", { class: "card" }, h("h3", { text: "Ads" }), h("div", { class: "wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Source", "Spend", "Clicks", "Leads", "Cost per lead"].map((t) => h("th", { text: t })))),
+        h("tbody", {}, r.ads.map((a) => h("tr", {}, h("td", {}, h("b", { text: a.source.replace(/_/g, " ") })), h("td", { text: `${a.currency || ""} ${fmt(a.spend)}` }), h("td", { text: fmt(a.clicks) }), h("td", { text: fmt(a.leads) }), h("td", { text: a.cost_per_lead === null ? "—" : `${a.currency || ""} ${a.cost_per_lead}` }))))))) : null;
+      el.replaceChildren(
+        h("div", { class: "grid" }, tile("New leads", r.leads.total), tile("Deals won", r.deals.won, `${fmt(r.deals.open)} open`), tile("Paid", money(r.payments.paid_total), `${fmt(r.payments.paid)} payments`), tile("AI calls", r.calls.total), tile("Approvals waiting", r.approvals.pending, r.approvals.avg_hours_to_decide === null ? null : `decided in ${r.approvals.avg_hours_to_decide} h on average`)),
+        h("div", { class: "grid", style: "margin-top:16px" }, chart, srcCard), h("div", { style: "margin-top:16px" }, funnelCard), adsCard ? h("div", { style: "margin-top:16px" }, adsCard) : null);
     },
 
     async requests(el) {

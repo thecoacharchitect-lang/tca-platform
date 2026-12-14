@@ -3,7 +3,7 @@
  * rejected, so a client can never set workspace_id, id or timestamps.
  */
 
-export type FieldType = "string" | "text" | "int" | "number" | "date" | "timestamp" | "uuid" | "json" | "tags" | "email" | "phone" | "currency";
+export type FieldType = "string" | "text" | "int" | "number" | "date" | "timestamp" | "uuid" | "json" | "list" | "urls" | "url" | "tags" | "email" | "phone" | "currency";
 
 export interface Field {
   type: FieldType;
@@ -20,6 +20,14 @@ export interface Entity {
   stageField?: string;
   /** Timeline link column for this record type. */
   timelineKey?: "contact_id" | "company_id" | "deal_id" | "order_id";
+  /** No timeline of its own: changes are written to the linked contact/deal/order timelines. */
+  logToParents?: boolean;
+  /** Clients can read but not write (e.g. payments, which come from the payment provider via Keystone). */
+  clientReadOnly?: boolean;
+  /** Clients may not delete these. */
+  noDelete?: boolean;
+  /** Singular word for timeline entries. */
+  noun?: string;
 }
 
 const custom: Field = { type: "json" };
@@ -107,6 +115,59 @@ export const ENTITIES: Record<string, Entity> = {
       related_id: { type: "uuid" },
     },
   },
+  quotes: {
+    table: "quotes",
+    logToParents: true,
+    noun: "quote",
+    fields: {
+      title: { type: "string", required: true, max: 200 },
+      deal_id: { type: "uuid" },
+      contact_id: { type: "uuid" },
+      items: { type: "list" },
+      total: { type: "number", min: 0 },
+      currency: { type: "currency", required: true },
+      status: { type: "string", oneOf: ["draft", "sent", "accepted", "declined", "expired"] },
+      valid_until: { type: "date" },
+      document_url: { type: "url" },
+      payment_link_url: { type: "url" },
+      custom,
+    },
+  },
+  payments: {
+    table: "payments",
+    logToParents: true,
+    clientReadOnly: true,
+    noDelete: true,
+    noun: "payment",
+    fields: {
+      amount: { type: "number", required: true, min: 0 },
+      currency: { type: "currency", required: true },
+      status: { type: "string", oneOf: ["pending", "paid", "failed", "refunded"] },
+      contact_id: { type: "uuid" },
+      deal_id: { type: "uuid" },
+      order_id: { type: "uuid" },
+      quote_id: { type: "uuid" },
+      provider: { type: "string", max: 40 },
+      provider_ref: { type: "string", max: 120 },
+      paid_at: { type: "timestamp" },
+      custom,
+    },
+  },
+  content: {
+    table: "content_items",
+    noun: "content",
+    fields: {
+      channel: { type: "string", required: true, oneOf: ["instagram", "facebook", "linkedin", "email", "whatsapp", "blog", "other"] },
+      title: { type: "string", required: true, max: 200 },
+      caption: { type: "text", max: 5000 },
+      media_urls: { type: "urls" },
+      scheduled_for: { type: "timestamp" },
+      status: { type: "string", oneOf: ["draft", "pending_approval", "approved", "published", "failed", "rejected"] },
+      approval_id: { type: "uuid" },
+      published_url: { type: "url" },
+      custom,
+    },
+  },
 };
 
 export const ACTIVITY_FIELDS: Record<string, Field> = {
@@ -188,6 +249,12 @@ function coerce(name: string, f: Field, v: unknown, ctx: { countryCode: string }
       return isUuid(v) ? v.toLowerCase() : bad("must be an id");
     case "json":
       return v && typeof v === "object" && !Array.isArray(v) ? v : bad("must be an object");
+    case "list":
+      return Array.isArray(v) && v.length <= 200 && v.every((x) => x && typeof x === "object" && !Array.isArray(x)) ? v : bad("must be a list of objects (at most 200)");
+    case "url":
+      return typeof v === "string" && /^https:\/\/\S+$/.test(v) && v.length <= 2000 ? v : bad("must be an https:// link");
+    case "urls":
+      return Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === "string" && /^https:\/\/\S+$/.test(x) && x.length <= 2000) ? v : bad("must be a list of https:// links (at most 20)");
     case "tags": {
       if (!Array.isArray(v) || !v.every((t) => typeof t === "string")) return bad("must be a list of text");
       return [...new Set(v.map((t) => t.trim().toLowerCase()).filter(Boolean))].slice(0, 50);

@@ -35,6 +35,18 @@ async function seed() {
   await asKeystone(w, "POST", `/keystone/w/${ws}/approvals`, { kind: "Quote", title: "Mehta family, Dubai 5N, AED 7,850", contact_id: ids[3] });
   await asKeystone(w, "POST", `/keystone/w/${ws}/activities`, { contact_id: ids[0], kind: "call.completed", summary: "AI call: interested in Bali, call back Friday" });
   await asUser(w, "POST", `/api/w/${ws}/requests`, { title: "Add Umrah packages to the quote flow", details: "Same steps as Dubai." });
+  const deal = (w.db.tables.get("deals") ?? [])[0];
+  const q = (await asKeystone(w, "POST", `/keystone/w/${ws}/quotes`, { title: "Mehta family · Dubai 5N", deal_id: deal?.id, contact_id: ids[3], currency: "AED", total: 7850, status: "sent", valid_until: "2026-12-31", document_url: "https://example.com/quote.pdf", payment_link_url: "https://example.com/pay" })).body.item;
+  await asKeystone(w, "POST", `/keystone/w/${ws}/quotes`, { title: "Rohit · Bali 6N/7N", contact_id: ids[0], currency: "AED", total: 6598, status: "draft" });
+  await asKeystone(w, "POST", `/keystone/w/${ws}/payments`, { amount: 2000, currency: "AED", status: "paid", provider: "razorpay", provider_ref: "pay_demo_1", quote_id: q.id, contact_id: ids[3] });
+  const appr = (await asKeystone(w, "POST", `/keystone/w/${ws}/approvals`, { kind: "Instagram post", title: "Desert safari reel", callback_path: "traveleo/post-decision" })).body.approval;
+  await asKeystone(w, "POST", `/keystone/w/${ws}/content`, { channel: "instagram", title: "Desert safari reel", caption: "Sunset dunes, BBQ dinner, from AED 199.", scheduled_for: new Date(Date.now() + 2 * 864e5).toISOString(), status: "pending_approval", approval_id: appr.id });
+  await asKeystone(w, "POST", `/keystone/w/${ws}/content`, { channel: "facebook", title: "Europe early-bird", caption: "Book by 31 Dec, save 12%.", scheduled_for: new Date(Date.now() + 4 * 864e5).toISOString(), status: "approved" });
+  for (let i = 1; i <= 14; i++) {
+    const day = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10);
+    await asKeystone(w, "POST", `/keystone/w/${ws}/metrics`, [{ day, source: "meta_ads", spend: 300 + i * 10, currency: "AED", clicks: 200 + i * 7, leads: 5 + (i % 4) }]);
+  }
+  await asKeystone(w, "POST", `/keystone/w/${ws}/activities`, { contact_id: ids[1], kind: "call.completed", summary: "AI call: wants Dubai in March", payload: { outcome: "interested", minutes: 4 } });
   await asAdmin(w, "POST", `/admin/workspaces/${kem}/members`, { user_id: "cccccccc-0000-4000-8000-000000000003", role: "owner" });
   w.failSends.on = true;
   await asAdmin(w, "POST", `/admin/workspaces/${kem}/funnels`, { key: "prospecting", name: "Prospecting", record_type: "company", kind: "main", stages: [{ key: "target", name: "Target", enter: "kemtech/research" }, { key: "researched", name: "Researched" }, { key: "meeting", name: "Meeting" }] });
