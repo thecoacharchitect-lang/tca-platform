@@ -2,6 +2,20 @@
 
 Decisions and progress, newest first.
 
+## 2026-12-15 — Sprint 6: fine-tuning + digital security
+- Migration 0004: `audit_log` (agency only), workspace `status`/`delete_after`, contact search column with a trigram index.
+- Audit log for agency changes, deletes, approval decisions, exports, workspace deletion; `GET /admin/workspaces/:id/audit` and an activity log in the console.
+- Rate limits (optional Workers binding `RATE_LIMITER`): per user, per workspace for Keystone, Telegram, admin per IP. Console locks if `ADMIN_TOKEN` is shorter than 32 characters.
+- Server-side contact search (`?q=`), counts instead of reading rows in the overview, member emails in the console.
+- CSV export for owners (formula-safe), "Download your data" in settings.
+- Closing a workspace: changes stop, reading/export continue, deleted 30 days later by the existing 19:00 IST daily run (no new schedule).
+- Phone layout: side panel becomes a compact top bar.
+- docs/SECURITY.md: threat model, secrets, rotation, pre-launch checklist.
+- 62 tests; migrations 0001–0004 run twice on Postgres 16; audit log hidden from clients.
+
+## 2026-12-15 · Sprint 5 built: Traveleo — quotes, payments, content calendar, ad metrics, reports, lead intake, onboarding (local only)
+- Migration 0003; Keystone lead intake enters the lead funnel; payment marks quotes accepted; reports view; one-call onboarding.
+
 ## 2026-12-15 · Sprints 2, 3 and 4 built: funnel engine, client dashboard + Telegram bot, agency console (local only)
 
 **Done**
@@ -39,14 +53,3 @@ Decisions and progress, newest first.
 **Decisions**
 - Built on Keystone's stack (Cloudflare Workers + Supabase), as a separate Worker. Keystone runs the automations; this platform keeps the client records.
 - Automations write as `actor = automation` and cannot delete records.
-
-## 2026-12-15 — Sprint 6: fine-tuning + digital security
-- Migration 0004: `audit_log` (agency only), workspace `status`/`delete_after`, contact search column with a trigram index.
-- Audit log for agency changes, deletes, approval decisions, exports, workspace deletion; `GET /admin/workspaces/:id/audit` and an activity log in the console.
-- Rate limits (optional Workers binding `RATE_LIMITER`): per user, per workspace for Keystone, Telegram, admin per IP. Console locks if `ADMIN_TOKEN` is shorter than 32 characters.
-- Server-side contact search (`?q=`), counts instead of reading rows in the overview, member emails in the console.
-- CSV export for owners (formula-safe), "Download your data" in settings.
-- Closing a workspace: changes stop, reading/export continue, deleted 30 days later by the existing 19:00 IST daily run (no new schedule).
-- Phone layout: side panel becomes a compact top bar.
-- docs/SECURITY.md: threat model, secrets, rotation, pre-launch checklist.
-- 62 tests; migrations 0001–0004 run twice on Postgres 16; audit log hidden from clients.
