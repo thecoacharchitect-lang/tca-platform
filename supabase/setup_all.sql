@@ -726,3 +726,9 @@ do $$ begin
   execute 'revoke all on function tca.user_id_by_email(text) from anon, authenticated';
   execute 'grant execute on function tca.user_id_by_email(text) to service_role';
 end $$;
+
+-- ===== supabase/migrations/0011_agency_actor.sql =====
+set search_path = tca, extensions, public;
+-- Timeline entries made by agency people say so, so a done-for-you client sees "your agency" did it.
+alter table activities drop constraint if exists activities_actor_check;
+alter table activities add constraint activities_actor_check check (actor in ('user', 'agency', 'automation', 'system'));

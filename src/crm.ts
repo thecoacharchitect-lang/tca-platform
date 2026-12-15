@@ -5,7 +5,7 @@
 import { DbError, type Db, type Row } from "./db";
 import { ACTIVITY_FIELDS, COUNTRY_CODE_BY_CURRENCY, ENTITIES, type Entity, validate, ValidationError } from "./schema";
 
-export type Actor = "user" | "automation" | "system";
+export type Actor = "user" | "agency" | "automation" | "system";
 
 export class NotFound extends Error {}
 

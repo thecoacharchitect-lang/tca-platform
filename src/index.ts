@@ -754,7 +754,7 @@ async function adminRoute(env: Env, deps: Deps, req: Request, parts: string[], u
       const defs = Array.isArray(raw) ? raw.map(checkDef) : [checkDef(raw)];
       return json(await installFunnels(db, ws, defs), 201);
     }
-    return workspaceRoute({ env, deps, db, wsId, actor: "user", userId: null, url, method, body, outbox, bot: makeBot(env, deps, outbox) }, sub);
+    return workspaceRoute({ env, deps, db, wsId, actor: "agency", userId: null, url, method, body, outbox, bot: makeBot(env, deps, outbox) }, sub);
   }
   return fail(404, "Not found");
 }
@@ -893,7 +893,7 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
         const [me] = await db.select("workspace_members", { workspace_id: wsId, user_id: userId ?? "" }, { limit: 1 });
         const agency = me ? AGENCY_ROLES.includes(me.role) : await isAgencyAdmin(db, userId);
         const res = await workspaceRoute(
-          { env, deps, db, wsId, actor: "user", userId, url, method, body: async () => parseJson(await readBody(req)), outbox, bot: makeBot(env, deps, outbox), token, headers: req.headers, agency },
+          { env, deps, db, wsId, actor: agency ? "agency" : "user", userId, url, method, body: async () => parseJson(await readBody(req)), outbox, bot: makeBot(env, deps, outbox), token, headers: req.headers, agency },
           parts.slice(3),
         );
         // Every change made from the dashboard is logged with who made it, so agency work on a client's behalf is visible.

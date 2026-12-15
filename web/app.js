@@ -515,6 +515,7 @@
       const [{ item: c }, { items: people }, { items: fs }, { items: tasks }, { items: tl }] = await Promise.all([
         wsApi("GET", `/companies/${id}`), wsApi("GET", `/companies/${id}/contacts`), wsApi("GET", `/companies/${id}/funnels`),
         wsApi("GET", `/tasks?related_id=${id}&status=open&limit=50`), wsApi("GET", `/companies/${id}/timeline`)]);
+      const picker = await funnelPicker("company", id, fs, () => companyDrawer(id));
       openDrawer(
         h("h2", { text: c.name }),
         h("p", { class: "muted", text: [c.website, c.industry, c.country].filter(Boolean).join(" · ") }),
@@ -522,17 +523,35 @@
         people.length ? h("ul", {}, people.map((p) => h("li", {}, h("a", { href: "#", text: p.full_name, onclick: (e) => { e.preventDefault(); contactDrawer(p.id); } }), [p.custom?.role, p.email, p.phone].filter(Boolean).length ? ` · ${[p.custom?.role, p.email, p.phone].filter(Boolean).join(" · ")}` : ""))) : h("p", { class: "muted", text: "No people yet." }),
         h("h3", { style: "margin-top:18px", text: "Funnels" }),
         fs.length ? h("ul", {}, fs.map((m) => h("li", { text: `${m.funnel_name}: ${m.stage_name}${m.status === "exited" ? ` (left: ${String(m.exit_event).replace(/_/g, " ")})` : ""}` }))) : h("p", { class: "muted", text: "Not in a funnel." }),
+        picker,
         h("h3", { style: "margin-top:18px", text: "Open tasks" }),
         tasks.length ? h("ul", {}, tasks.map((t) => h("li", { text: `${t.title}${t.due_at ? ` · due ${when(t.due_at)}` : ""}` }))) : h("p", { class: "muted", text: "None." }),
         h("h3", { style: "margin:18px 0 8px", text: "Timeline" }),
-        h("ul", { class: "tl" }, tl.map((a) => h("li", {}, h("div", { text: a.summary }), h("div", { class: "muted", text: `${when(a.occurred_at)} · ${a.actor}` })))));
+        h("ul", { class: "tl" }, tl.map((a) => h("li", {}, h("div", { text: a.summary }), h("div", { class: "muted", text: `${when(a.occurred_at)} · ${actorLabel(a.actor)}` })))));
     } catch (err) { openDrawer(h("p", { text: err.message })); }
+  }
+
+  // Who made a timeline entry, in the reader's words.
+  const actorLabel = (a) => a === "agency" ? (isAgency() ? "agency" : "your agency") : a === "user" ? (isAgency() ? "client" : "your team") : a;
+
+  // Put a record into a live funnel (agency, or a client allowed to edit). Its first automation runs on entry.
+  async function funnelPicker(recordType, recordId, current, reopen) {
+    if (!canEdit()) return null;
+    let items = [];
+    try { items = (await wsApi("GET", "/funnels")).items.filter((f) => f.record_type === recordType && !current.some((m) => m.status === "active" && m.funnel_name === f.name)); } catch { return null; }
+    if (!items.length) return null;
+    const pick = h("select", { "aria-label": "Funnel" }, items.map((f) => h("option", { value: f.key, text: f.name })));
+    return h("form", { class: "row", style: "gap:8px;margin-top:8px", onsubmit: async (e) => {
+      e.preventDefault();
+      try { await wsApi("POST", `/funnels/${encodeURIComponent(pick.value)}/enter`, { record_id: recordId }); toast("Added to the funnel"); reopen(); } catch (err) { toast(err.message); }
+    } }, pick, h("button", { class: "btn small primary", type: "submit" }, "Add to funnel"));
   }
 
   async function contactDrawer(id) {
     openDrawer(h("p", { class: "muted", text: "Loading…" }));
     try {
       const [{ item: c }, { items: tl }, { items: fs }] = await Promise.all([wsApi("GET", `/contacts/${id}`), wsApi("GET", `/contacts/${id}/timeline`), wsApi("GET", `/contacts/${id}/funnels`)]);
+      const picker = await funnelPicker("contact", id, fs, () => contactDrawer(id));
       const note = h("textarea", { placeholder: "Add a note to the timeline", "aria-label": "Note" });
       openDrawer(
         h("h2", { text: c.full_name }),
@@ -540,6 +559,7 @@
         h("div", { class: "row" }, (c.tags || []).map((t) => h("span", { class: "badge g", text: t })), h("span", { class: "badge v", text: `score ${c.score ?? 0}` })),
         h("h3", { style: "margin-top:18px", text: "Funnels" }),
         fs.length ? h("ul", {}, fs.map((m) => h("li", { text: `${m.funnel_name}: ${m.stage_name}${m.status === "exited" ? ` (left: ${String(m.exit_event).replace(/_/g, " ")})` : ""}` }))) : h("p", { class: "muted", text: "Not in a funnel." }),
+        picker,
         h("h3", { style: "margin:18px 0 8px", text: "Timeline" }),
         !canEdit() ? null : h("form", { style: "display:flex;flex-direction:column;gap:8px;margin-bottom:14px", onsubmit: async (e) => {
           e.preventDefault();
@@ -553,7 +573,7 @@
               if (!confirm(`Erase ${c.full_name}? Their details, timeline and tasks are deleted for good; payments stay for your accounts. This can't be undone.`)) return;
               try { await wsApi("POST", `/contacts/${c.id}/erase`, { note: "Requested by the person" }); toast("Erased"); $("drawer").classList.add("hidden"); go(S.view); } catch (err) { toast(err.message); }
             } }, "Erase this person"))),
-        h("ul", { class: "tl" }, tl.map((a) => h("li", {}, h("div", { text: a.summary }), h("div", { class: "muted", text: `${when(a.occurred_at)} · ${a.actor}` })))));
+        h("ul", { class: "tl" }, tl.map((a) => h("li", {}, h("div", { text: a.summary }), h("div", { class: "muted", text: `${when(a.occurred_at)} · ${actorLabel(a.actor)}` })))));
     } catch (err) { openDrawer(h("p", { text: err.message })); }
   }
 

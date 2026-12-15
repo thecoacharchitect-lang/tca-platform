@@ -36,7 +36,13 @@ describe("Agency team", () => {
     const me = (await asUser(w, "GET", "/api/me/workspaces", undefined, AGENT)).body.items.find((x: any) => x.id === ws);
     expect(me.access).toBe("agency");
     const as = (m: string, p: string, b?: unknown) => asUser(w, m, `/api/w/${ws}${p}`, b, AGENT);
-    expect((await as("POST", "/contacts", { full_name: "Phone lead" })).status).toBe(201);
+    const added = await as("POST", "/contacts", { full_name: "Phone lead" });
+    expect(added.status).toBe(201);
+    const tl = await w.db.select("activities", { workspace_id: ws, contact_id: added.body.item.id });
+    expect(tl.length).toBeGreaterThan(0);
+    expect(tl.every((t) => t.actor === "agency")).toBe(true); // the client's timeline says "your agency"
+    const workshop = (await as("GET", "/funnels")).body.items.find((f: any) => f.record_type === "contact");
+    expect((await as("POST", `/funnels/${workshop.key}/enter`, { record_id: added.body.item.id })).status).toBe(201);
     const lead = (await asKeystone(w, "POST", `/keystone/w/${ws}/leads`, { full_name: "Rohit", phone: "0501112222" })).body;
     expect((await as("POST", `/memberships/${lead.membership.id}/move`, { stage: "engaged" })).status).toBe(200);
     const log = await w.db.select("audit_log", { workspace_id: ws, actor_id: AGENT });
