@@ -2,6 +2,18 @@
 
 Decisions and progress, newest first.
 
+## 2026-12-15 — Agency access (not yet deployed)
+
+- Pankaj asked: with "Client can edit" off, who does the work? Built it the way it will be used with a team:
+  - **Agency team** (console → Clients → Agency team): agency admins sign in at the client dashboard and work in every client's workspace, even with the switch off. For staff who handle only some clients: invite them to that client as "Account manager (agency)".
+  - The dashboard shows "managing as agency" and "(managing)" in the workspace switcher; edit buttons show for agency people.
+  - Approvals stay the client's decision: agency people see them but can't decide (server refuses too).
+  - Every change made from the dashboard is now in the activity log with who made it (agency or client).
+  - Inviting a person who already has an account now adds them instead of failing (migration 0010, a lookup only the server may call). Re-inviting changes the role.
+- Your own client role wins: as owner of The Coach Architect workspace you're a client there, so flip its switch if you want to edit it yourself.
+- Before the next staging deploy: apply migrations 0009 and 0010 to Supabase, then add yourself to the Agency team.
+- 107 tests; migration 0010 checked on local Postgres (only the server role can call the lookup); console and dashboard checked in a browser.
+
 ## 2026-12-15 — Staging live; done-for-you switch (not yet deployed)
 - Staging deployed on Pankaj's go: database in Keystone's Supabase (`tca`), Wrangler 4, bot @tca_client_bot, side panel fixed to the locked shape. Live address: tca-platform-staging.thecoacharchitect.workers.dev.
 - Test client: The Coach Architect (agency pack), owner invite, terms accepted, Telegram linked.

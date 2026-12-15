@@ -110,8 +110,10 @@
   const peopleTabs = (cur) => h("div", { class: "row", role: "tablist", style: "margin-bottom:14px;flex-wrap:wrap" }, PEOPLE.map(([k, label]) =>
     h("button", { class: `btn small${k === cur ? " primary" : ""}`, type: "button", role: "tab", "aria-selected": String(k === cur), onclick: () => k !== cur && go(k) }, label)));
   const due = (t) => (t.due_at ? new Date(t.due_at) : null);
-  // Done-for-you unless the agency switched "Client can edit" on for this workspace.
-  const canEdit = () => S.ws?.client_can_edit === true;
+  // Agency people (agency admins, account managers) work inside the client's dashboard.
+  const isAgency = () => S.ws?.access === "agency";
+  // Done-for-you unless the agency switched "Client can edit" on, or an agency person is working here.
+  const canEdit = () => S.ws?.client_can_edit === true || isAgency();
 
   function renderMenu(pending) {
     $("menu").replaceChildren(...MENU.map(([key, label, d, soon]) => soon
@@ -127,7 +129,7 @@
     $("drawer").classList.add("hidden");
     renderMenu(S.pending);
     $("actions").replaceChildren();
-    $("eyebrow").textContent = S.ws ? S.ws.name : "";
+    $("eyebrow").textContent = S.ws ? (isAgency() ? `${S.ws.name} · managing as agency` : S.ws.name) : "";
     const view_ = $("view");
     view_.replaceChildren(h("p", { class: "muted", text: "Loading…" }));
     try {
@@ -167,12 +169,12 @@
             h("span", { class: "track" }, h("span", { class: `bar s${Math.min(i, 2)}`, style: `width:${s.count ? Math.max(8, Math.round(Math.sqrt(s.count / topN) * 100)) : 0}%;animation-delay:${i * 0.1}s` })),
             h("b", { text: fmt(s.count) })))));
       }) : [h("div", { class: "card" }, h("p", { text: "No funnels yet. Pankaj sets them up for your business." }))];
-      const apCard = h("div", { class: "card" }, h("h3", { style: "margin:0 0 12px", text: "Waiting for your approval" }),
+      const apCard = h("div", { class: "card" }, h("h3", { style: "margin:0 0 12px", text: isAgency() ? "Waiting for the client's approval" : "Waiting for your approval" }),
         aps.length ? h("div", { style: "display:flex;flex-direction:column;gap:10px" }, aps.slice(0, 3).map((a) => {
           const c = h("div", { class: "item", style: "cursor:default" }, h("div", { class: "kind", text: a.kind }), h("div", { style: "margin-top:4px", text: a.title }),
-            h("div", { class: "row", style: "margin-top:10px" }, h("button", { class: "btn primary small", type: "button", onclick: () => decide(a, "approved", c, undefined, "journey") }, "Approve"), h("button", { class: "btn small", type: "button", onclick: () => go("approvals") }, "Open")));
+            h("div", { class: "row", style: "margin-top:10px" }, isAgency() ? h("span", { class: "muted", style: "font-size:13px", text: "Waiting for the client" }) : h("button", { class: "btn primary small", type: "button", onclick: () => decide(a, "approved", c, undefined, "journey") }, "Approve"), h("button", { class: "btn small", type: "button", onclick: () => go("approvals") }, "Open")));
           return c;
-        })) : h("p", { class: "muted", text: "Nothing is waiting for you." }));
+        })) : h("p", { class: "muted", text: isAgency() ? "Nothing is waiting for the client." : "Nothing is waiting for you." }));
       const hot = people.filter((p) => (p.score ?? 0) > 0 && !p.erased_at).sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, 5);
       const hotCard = h("div", { class: "card" }, h("h3", { style: "margin:0 0 8px", text: "Hot leads now" }),
         hot.length ? hot.map((p) => h("button", { class: "hot", type: "button", onclick: () => contactDrawer(p.id) },
@@ -289,7 +291,7 @@
     },
 
     async approvals(el) {
-      $("title").textContent = "Waiting for your approval";
+      $("title").textContent = isAgency() ? "Waiting for the client's approval" : "Waiting for your approval";
       const { items } = await wsApi("GET", "/approvals");
       S.pending = items.length; renderMenu(S.pending);
       if (!items.length) return el.replaceChildren(h("div", { class: "card" }, h("p", { text: "Nothing is waiting for you." })));
@@ -300,7 +302,7 @@
           a.body ? h("p", { class: "muted", style: "white-space:pre-wrap", text: a.body }) : null,
           a.preview_url && /^https:\/\//.test(a.preview_url) ? h("p", {}, h("a", { href: a.preview_url, target: "_blank", rel: "noopener noreferrer", text: "Open preview" })) : null,
           note,
-          h("div", { class: "row", style: "margin-top:10px" },
+          isAgency() ? h("p", { class: "muted", style: "margin:10px 0 0", text: "Waiting for the client. Approvals are their decision." }) : h("div", { class: "row", style: "margin-top:10px" },
             h("button", { class: "btn primary small", type: "button", onclick: () => decide(a, "approved", card) }, "Approve"),
             h("button", { class: "btn small", type: "button", onclick: () => { if (note.classList.contains("hidden")) { note.classList.remove("hidden"); note.focus(); } else decide(a, "changes_requested", card, note.value); } }, "Request changes"),
             h("button", { class: "btn small ghost", type: "button", onclick: () => decide(a, "rejected", card) }, "Reject")));
@@ -567,7 +569,7 @@
       if (!items.length) { $("login").classList.remove("hidden"); $("loginMsg").textContent = "Your account isn't linked to a workspace yet. Ask Pankaj."; return; }
       const saved = localStorage.getItem("tca.ws");
       S.ws = items.find((w) => w.id === saved) || items[0];
-      $("wsPick").replaceChildren(...items.map((w) => h("option", { value: w.id, selected: w.id === S.ws.id ? true : null, text: w.name })));
+      $("wsPick").replaceChildren(...items.map((w) => h("option", { value: w.id, selected: w.id === S.ws.id ? true : null, text: w.access === "agency" ? `${w.name} (managing)` : w.name })));
       $("wsPick").onchange = (e) => { S.ws = S.wsList.find((w) => w.id === e.target.value); try { localStorage.setItem("tca.ws", S.ws.id); } catch { /* private mode */ } go(S.view); checkTerms(); };
       $("login").classList.add("hidden");
       $("shell").classList.remove("hidden");

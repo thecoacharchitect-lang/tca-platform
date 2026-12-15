@@ -83,7 +83,7 @@
   const VIEWS = {
     async clients(el) {
       $("title").textContent = "Clients";
-      $("actions").append(h("button", { class: "btn primary", type: "button", onclick: () => go("new") }, "+ New workspace"));
+      $("actions").append(h("button", { class: "btn", type: "button", onclick: () => agencyTeam() }, "Agency team"), h("button", { class: "btn primary", type: "button", onclick: () => go("new") }, "+ New workspace"));
       const { items } = await api("GET", "/overview");
       const need = items.filter((w) => w.health !== "healthy").length;
       $("title").textContent = `${items.length} workspace${items.length === 1 ? "" : "s"}${need ? `, ${need} need${need === 1 ? "s" : ""} you` : ""}`;
@@ -184,20 +184,39 @@
     },
   };
 
+  // Agency admins sign in to the client dashboard and work in every client's workspace.
+  // For staff who handle only some clients, invite them to those workspaces as account managers.
+  async function agencyTeam() {
+    openDrawer(h("p", { class: "muted", text: "Loading…" }));
+    try {
+      const { items } = await api("GET", "/team");
+      const email = h("input", { type: "email", required: true, placeholder: "you@thecoacharchitect.com", "aria-label": "Email" });
+      openDrawer(
+        h("h2", { text: "Agency team" }),
+        h("p", { class: "muted", text: "Agency admins sign in at the client dashboard and can work in every client's workspace, even when \"Client can edit\" is off. Everything they change is logged under their name. They see approvals but can't decide them: those stay the client's." }),
+        items.length ? h("ul", {}, items.map((m) => h("li", { class: "row", style: "justify-content:space-between" }, h("span", { text: m.email || m.user_id.slice(0, 8) + "…" }),
+          h("button", { class: "btn small ghost", type: "button", onclick: async () => { try { await api("DELETE", `/team/${m.user_id}`); toast("Removed"); agencyTeam(); } catch (err) { toast(err.message); } } }, "Remove")))) : h("p", { class: "muted", text: "Nobody yet. Add yourself first." }),
+        h("form", { class: "row", onsubmit: async (e) => { e.preventDefault(); try { await api("POST", "/team", { email: email.value }); toast("Added to the agency team"); agencyTeam(); } catch (err) { toast(err.message); } } }, email, h("button", { class: "btn small primary", type: "submit" }, "Add")),
+        h("p", { class: "muted", style: "margin-top:12px", text: "Staff who handle only some clients: open that client and invite them as \"Account manager (agency)\"." }));
+    } catch (err) { toast(err.message); }
+  }
+
+  const ROLE_LABEL = { owner: "Owner (client)", approver: "Approver (client)", viewer: "Viewer (client)", account_manager: "Account manager (agency)", builder: "Builder (agency)" };
+
   async function workspace(w) {
     openDrawer(h("p", { class: "muted", text: "Loading…" }));
     try {
       const [{ items: members }, { items: funnels }, packs] = await Promise.all([api("GET", `/workspaces/${w.id}/members`), api("GET", `/workspaces/${w.id}/funnels`), S.packs.length ? { items: S.packs } : api("GET", "/packs")]);
       S.packs = packs.items;
       const email = h("input", { type: "email", required: true, placeholder: "client@example.com", "aria-label": "Email" });
-      const role = h("select", { "aria-label": "Role" }, ["owner", "approver", "viewer"].map((r) => h("option", { value: r, text: r })));
+      const role = h("select", { "aria-label": "Role" }, ["owner", "approver", "viewer", "account_manager"].map((r) => h("option", { value: r, text: ROLE_LABEL[r] })));
       const pack = h("select", { "aria-label": "Pack" }, S.packs.map((p) => h("option", { value: p.key, text: `${p.name} (${p.funnels.length} funnels)` })));
       const custom = h("textarea", { placeholder: '{"key":"booking_fulfilment","name":"Booking fulfilment","record_type":"order","kind":"operations","stages":[{"key":"booked","name":"Booked"}]}', "aria-label": "Custom funnel JSON", style: "min-height:120px;font-family:monospace;font-size:12px" });
       openDrawer(
         h("h2", { text: w.name }), h("p", { class: "muted", text: `${w.plan} plan · ${w.slug}` }),
         w.status === "closing" ? h("p", { class: "badge r", text: `Closing · data deleted after ${w.delete_after}` }) : null,
         h("h3", { style: "margin-top:16px", text: "People" }),
-        members.length ? h("ul", {}, members.map((m) => h("li", { text: `${m.email || m.user_id.slice(0, 8) + "…"} · ${m.role}${m.telegram_chat_id ? " · Telegram linked" : ""}` }))) : h("p", { class: "muted", text: "Nobody yet." }),
+        members.length ? h("ul", {}, members.map((m) => h("li", { text: `${m.email || m.user_id.slice(0, 8) + "…"} · ${ROLE_LABEL[m.role] || m.role}${m.telegram_chat_id ? " · Telegram linked" : ""}` }))) : h("p", { class: "muted", text: "Nobody yet." }),
         h("form", { class: "row", onsubmit: async (e) => { e.preventDefault(); try { await api("POST", `/workspaces/${w.id}/invite`, { email: email.value, role: role.value }); toast("Invite sent"); workspace(w); } catch (err) { toast(err.message); } } }, email, role, h("button", { class: "btn small primary", type: "submit" }, "Invite")),
         h("h3", { style: "margin-top:16px", text: "Funnels" }),
         funnels.length ? h("ul", {}, funnels.map((f) => h("li", {}, h("a", { href: "#", text: f.name, onclick: (e) => { e.preventDefault(); openBuilder(w.id, f.key); } }), ` · ${f.total} in it`))) : h("p", { class: "muted", text: "No funnels yet." }),
@@ -211,7 +230,7 @@
           } catch (err) { toast(err.message); }
         } }, "Show activity log"),
         h("h3", { style: "margin-top:16px", text: "Client can edit" }),
-        h("p", { class: "muted", text: w.client_can_edit ? "On: the client can add and import contacts, move records and add notes themselves." : "Off (done-for-you): the client sees everything, approves, ticks off tasks and raises change requests. Your team and automations do the rest." }),
+        h("p", { class: "muted", text: w.client_can_edit ? "On: the client can add and import contacts, move records and add notes themselves." : "Off (done-for-you): the client sees everything, approves, ticks off tasks and raises change requests. Your agency team and automations do the rest from the dashboard." }),
         h("button", { class: w.client_can_edit ? "btn small" : "btn small primary", type: "button", onclick: async () => {
           try { const r = await api("PATCH", `/workspaces/${w.id}`, { client_can_edit: !w.client_can_edit }); Object.assign(w, r.workspace); toast(w.client_can_edit ? "Client can edit: on" : "Client can edit: off"); workspace(w); } catch (err) { toast(err.message); }
         } }, w.client_can_edit ? "Turn off (done-for-you)" : "Turn on"),

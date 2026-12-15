@@ -56,6 +56,8 @@ export interface Deps {
   authUser(env: Env, token: string): Promise<{ id: string; email?: string } | null>;
   /** Invites a person by email (Supabase sends the email) and returns their user id. */
   inviteUser(env: Env, email: string): Promise<string>;
+  /** The id of a person who already has an account, or null (service key). */
+  findUser(env: Env, email: string): Promise<string | null>;
   /** A person's email, for the agency console (service key). */
   lookupUser(env: Env, id: string): Promise<{ email?: string } | null>;
   /** True when this key may make another request now. */
@@ -87,6 +89,16 @@ const defaultDeps: Deps = {
     if (!res.ok || !u?.id) throw new ValidationError([`could not invite ${email}: ${u?.msg ?? u?.error_description ?? res.status}`]);
     return u.id;
   },
+  async findUser(env, email) {
+    const res = await fetch(`${env.SUPABASE_URL.replace(/\/+$/, "")}/rest/v1/rpc/user_id_by_email`, {
+      method: "POST",
+      headers: { apikey: env.SUPABASE_SERVICE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}`, "Content-Type": "application/json", "Content-Profile": env.SUPABASE_SCHEMA ?? "tca", "Accept-Profile": env.SUPABASE_SCHEMA ?? "tca" },
+      body: JSON.stringify({ p_email: email }),
+    });
+    if (!res.ok) throw new Error(`user lookup failed: ${res.status}`);
+    const id = await res.json().catch(() => null);
+    return typeof id === "string" && isUuid(id) ? id : null;
+  },
   async lookupUser(env, id) {
     const res = await fetch(`${env.SUPABASE_URL.replace(/\/+$/, "")}/auth/v1/admin/users/${encodeURIComponent(id)}`, { headers: { apikey: env.SUPABASE_SERVICE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}` } });
     if (!res.ok) return null;
@@ -106,6 +118,24 @@ export async function audit(db: Db, e: { workspace_id?: string | null; actor_kin
   } catch (err) {
     console.error("audit failed", err instanceof Error ? err.message : err);
   }
+}
+
+/** An existing person's id, or a new invite (Supabase sends the email). */
+async function userFor(env: Env, deps: Deps, email: string): Promise<string> {
+  return (await deps.findUser(env, email)) ?? (await deps.inviteUser(env, email));
+}
+
+/** Adds a person to a workspace, or changes their role if they are already in it. */
+async function addMember(db: Db, wsId: string, userId: string, role: string): Promise<Row> {
+  const [had] = await db.updateWhere("workspace_members", { workspace_id: wsId, user_id: userId }, { role });
+  return had ?? (await db.insert("workspace_members", { workspace_id: wsId, user_id: userId, role }));
+}
+
+/** Agency people: agency admins (every client) and account managers or builders (their clients). */
+const AGENCY_ROLES = ["builder", "account_manager"];
+async function isAgencyAdmin(db: Db, userId: string | null): Promise<boolean> {
+  if (!userId) return false;
+  return (await db.select("agency_admins", { user_id: userId }, { limit: 1 })).length > 0;
 }
 
 const CSV_TYPES: Record<string, string> = { contacts: "contacts", companies: "companies", deals: "deals", orders: "orders", tickets: "tickets", quotes: "quotes", payments: "payments", activities: "activities" };
@@ -193,6 +223,8 @@ interface Ctx {
   bot: TelegramBot;
   token?: string;
   headers?: Headers;
+  /** A signed-in agency person (agency admin, or account manager/builder in this workspace). */
+  agency?: boolean;
 }
 
 function makeOutbox(env: Env, deps: Deps) {
@@ -213,14 +245,13 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
   const engine = () => new FunnelEngine(c.db, c.outbox, c.deps.timers(c.env), c.wsId, c.actor);
   const approvals = () => new Approvals(c.actor === "automation" || !c.token ? c.deps.serviceDb(c.env) : c.db, c.wsId, c.outbox, c.bot, c.deps.serviceDb(c.env));
   const [a, b, d] = rest;
+  // Approvals are the client's decision: agency people see them but don't decide them.
+  if (c.token && c.agency && a === "approvals" && method !== "GET") return fail(403, "Approvals are your client's decision. They approve from their dashboard or Telegram.");
   // Done-for-you: unless the agency switched "Client can edit" on, client people only see, approve and ask.
   if (c.token && method !== "GET" && wsRow.client_can_edit !== true) {
     const allowed = a === "approvals" || a === "terms" || a === "telegram" || (a === "requests" && method === "POST") || (a === "contacts" && d === "erase") || (a === "tasks" && !!b && !d && method === "PATCH");
-    if (!allowed) {
-      const [me] = await c.db.select("workspace_members", { workspace_id: c.wsId, user_id: c.userId ?? "" }, { limit: 1 });
-      if (!["builder", "account_manager"].includes(me?.role)) return fail(403, "Your agency takes care of this for you. Raise a change request if something should change.");
-    }
-    if (a === "tasks") {
+    if (!allowed && !c.agency) return fail(403, "Your agency takes care of this for you. Raise a change request if something should change.");
+    if (a === "tasks" && !c.agency) {
       const patch = ((await c.body()) ?? {}) as Row;
       if (Object.keys(patch).some((k) => k !== "status")) return fail(403, "You can tick tasks off; your agency changes the rest.");
       return json({ item: await crm.update("tasks", b, { status: field(patch, "status") }) });
@@ -600,13 +631,31 @@ async function adminRoute(env: Env, deps: Deps, req: Request, parts: string[], u
     const problems: string[] = [];
     for (const inv of invites) {
       try {
-        const userId = await deps.inviteUser(env, String(inv.email));
-        members.push(await db.insert("workspace_members", { workspace_id: ws.id, user_id: userId, role: inv.role }));
+        const userId = await userFor(env, deps, String(inv.email));
+        members.push(await addMember(db, ws.id, userId, String(inv.role)));
       } catch (err) {
         problems.push(err instanceof Error ? err.message : String(err));
       }
     }
     return json({ workspace: ws, funnels, members, problems }, 201);
+  }
+  // ── Agency team: agency admins work in every client workspace ──
+  if (parts[1] === "team") {
+    if (parts.length === 2 && method === "GET") {
+      const rows = await db.select("agency_admins", {});
+      return json({ items: await Promise.all(rows.map(async (r) => ({ ...r, email: (await deps.lookupUser(env, r.user_id).catch(() => null))?.email ?? null }))) });
+    }
+    if (parts.length === 2 && method === "POST") {
+      const data = validate({ email: { type: "email", required: true } }, await body());
+      const userId = await userFor(env, deps, String(data.email));
+      const [had] = await db.select("agency_admins", { user_id: userId }, { limit: 1 });
+      return json({ member: had ?? (await db.insert("agency_admins", { user_id: userId })) }, had ? 200 : 201);
+    }
+    if (parts.length === 3 && isUuid(parts[2]) && method === "DELETE") {
+      const gone = await db.deleteWhere("agency_admins", { user_id: parts[2].toLowerCase() });
+      return gone ? json({ removed: true }) : fail(404, "Not on the agency team");
+    }
+    return fail(405, "Method not allowed");
   }
   if (parts[1] === "workspaces" && parts.length === 2) {
     if (method === "GET") return json({ items: await db.select("workspaces", {}, { order: { column: "name", ascending: true } }) });
@@ -645,14 +694,15 @@ async function adminRoute(env: Env, deps: Deps, req: Request, parts: string[], u
       }
       if (method === "POST") {
         const data = validate(MEMBER_FIELDS, await body());
-        return json({ member: await db.insert("workspace_members", { ...data, workspace_id: wsId }) }, 201);
+        const [had] = await db.updateWhere("workspace_members", { workspace_id: wsId, user_id: String(data.user_id) }, data);
+        return json({ member: had ?? (await db.insert("workspace_members", { ...data, workspace_id: wsId })) }, 201);
       }
       return fail(405, "Method not allowed");
     }
     if (sub[0] === "invite" && sub.length === 1 && method === "POST") {
       const data = validate({ email: { type: "email", required: true }, role: { type: "string", required: true, oneOf: ROLES } }, await body());
-      const userId = await deps.inviteUser(env, String(data.email));
-      return json({ member: await db.insert("workspace_members", { workspace_id: wsId, user_id: userId, role: data.role }) }, 201);
+      const userId = await userFor(env, deps, String(data.email));
+      return json({ member: await addMember(db, wsId, userId, String(data.role)) }, 201);
     }
     // ── Funnel builder ──
     if (sub[0] === "funnel-list" && sub.length === 1 && method === "GET") {
@@ -821,14 +871,34 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
       if (!(await deps.allow(env, `user:${jwtSub(token) ?? "?"}`))) return fail(429, "Too many requests, slow down a little");
       const db = deps.userDb(env, token);
       if (parts[1] === "me" && parts[2] === "workspaces" && parts.length === 3 && method === "GET") {
-        return json({ items: await db.select("workspaces", {}, { order: { column: "name", ascending: true } }) });
+        const me = jwtSub(token);
+        const [list, mine, admin] = await Promise.all([
+          db.select("workspaces", {}, { order: { column: "name", ascending: true } }),
+          db.select("workspace_members", { user_id: me ?? "" }),
+          isAgencyAdmin(db, me),
+        ]);
+        return json({ items: list.map((w) => {
+          const role = mine.find((m) => m.workspace_id === w.id)?.role ?? null;
+          // Your own client role in a workspace wins (e.g. owner of the agency's own workspace).
+          const access = role && !AGENCY_ROLES.includes(role) ? "client" : role || admin ? "agency" : "client";
+          return { ...w, my_role: role, access };
+        }) });
       }
       if (parts[1] === "w" && isUuid(parts[2])) {
         const outbox = makeOutbox(env, deps);
-        return await workspaceRoute(
-          { env, deps, db, wsId: parts[2].toLowerCase(), actor: "user", userId: jwtSub(token), url, method, body: async () => parseJson(await readBody(req)), outbox, bot: makeBot(env, deps, outbox), token, headers: req.headers },
+        const wsId = parts[2].toLowerCase();
+        const userId = jwtSub(token);
+        const [me] = await db.select("workspace_members", { workspace_id: wsId, user_id: userId ?? "" }, { limit: 1 });
+        const agency = me ? AGENCY_ROLES.includes(me.role) : await isAgencyAdmin(db, userId);
+        const res = await workspaceRoute(
+          { env, deps, db, wsId, actor: "user", userId, url, method, body: async () => parseJson(await readBody(req)), outbox, bot: makeBot(env, deps, outbox), token, headers: req.headers, agency },
           parts.slice(3),
         );
+        // Every change made from the dashboard is logged with who made it, so agency work on a client's behalf is visible.
+        if (method !== "GET" && res.status < 400) {
+          await audit(deps.serviceDb(env), { workspace_id: wsId, actor_kind: agency ? "agency" : "user", actor_id: userId, action: `${method} /${parts.slice(3).join("/")}`, detail: { status: res.status } });
+        }
+        return res;
       }
       return fail(404, "Not found");
     }

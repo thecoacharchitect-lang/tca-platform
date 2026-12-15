@@ -79,6 +79,8 @@ async function seed() {
   await asKeystone(w, "POST", `/keystone/w/${kem}/payments`, { amount: 5000, currency: "USD", status: "paid", order_id: ko.id, provider: "bank", provider_ref: "UTR-ADV-1" });
   for (const d of w.db.tables.get("dispatches") ?? []) if (d.status === "pending") Object.assign(d, { status: "failed", attempts: 4, last_error: "Keystone answered 503" });
   w.failSends.on = false;
+  // AGENCY_DEMO=1: you are agency staff in Demo Exports (account manager), not its owner.
+  if (process.env.AGENCY_DEMO) await asAdmin(w, "POST", `/admin/workspaces/${kem}/members`, { user_id: USER_ID, role: "account_manager" });
 }
 
 await seed();

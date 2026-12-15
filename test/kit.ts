@@ -67,6 +67,7 @@ export function world(): World {
       }
     },
     inviteUser: async () => "bbbbbbbb-0000-4000-8000-000000000009",
+    findUser: async () => null,
     lookupUser: async (_env, id) => ({ email: `${id.slice(0, 4)}@example.com` }),
     allow: async (_env, key) => !w.limits.blocked.has(key),
   };
