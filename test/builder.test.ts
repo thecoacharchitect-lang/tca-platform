@@ -146,3 +146,17 @@ describe("Template library", () => {
     expect((await asUser(w, "GET", `/api/w/${ws}/funnels/sales/design`)).status).not.toBe(200);
   });
 });
+
+describe("Client view of automations", () => {
+  it("lists live funnels with plain-word steps, never Keystone paths or drafts", async () => {
+    await A("POST", "/funnels/drafts", { key: "visa_help", name: "Visa help", record_type: "contact" });
+    const r = await asUser(w, "GET", `/api/w/${ws}/automations`);
+    expect(r.status).toBe(200);
+    const keys = r.body.items.map((f: any) => f.key);
+    expect(keys).toContain("sales");
+    expect(keys).not.toContain("visa_help");
+    expect(JSON.stringify(r.body)).not.toContain("travelco/");
+    const sales = r.body.items.find((f: any) => f.key === "sales");
+    expect(sales.stages[0].steps[0]).toEqual(expect.objectContaining({ event: expect.any(String), label: expect.any(String) }));
+  });
+});

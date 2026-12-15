@@ -9,7 +9,8 @@ Decisions and progress, newest first.
   - Builder: stages (add, rename, reorder, remove — refused while records are inside), On enter / While waiting / On exit steps with their app and Keystone path, wait hours, tasks on entry, entry list, exits to other funnels; Save changes; Test run (sends nothing); Save as template; new funnels start as drafts, take no records, are hidden from the client, and go live when the client approves "New process: …" in the dashboard or Telegram.
   - Template library: built-in industry funnels + saved templates; "Add and open in builder" installs as a draft with the workspace's own paths.
   - Console menu as designed: Clients, Funnel builder, Template library, Change requests, Usage & fair-use, Alerts, Billing (soon), Connections (soon).
-- 98 tests; all migrations twice on Postgres; clients can't see templates or publish funnels themselves.
+- Dashboard brought in line with the approved design: menu Journey, Contacts (People/Companies), Pipelines, Inbox (soon — needs messaging), Tasks, Quotes & payments, Content, Approvals, Automations, Reports, Change requests, Settings; Journey now has the key-number tiles, "Waiting for your approval" (approve in place) and "Hot leads now"; Automations shows what runs, stage by stage, in plain words (no Keystone paths, no drafts).
+- 99 tests; all migrations twice on Postgres; clients can't see templates or publish funnels themselves.
 
 ## 2026-12-15 — Database moved into Keystone's Supabase project
 - Decision (Pankaj): Supabase free limit reached (AyeCircle + Keystone are both live), so no new project. The platform uses Keystone's project with its own `tca` schema.

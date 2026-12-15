@@ -372,6 +372,23 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
     return new Response(toCsv(rows), { headers: { ...API_HEADERS, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${wsRow.slug}-${b}-${new Date().toISOString().slice(0, 10)}.csv"` } });
   }
 
+  // ── What runs for this business, in plain words (client read-only; no Keystone paths) ──
+  if (a === "automations" && !b && method === "GET") {
+    const funnels = (await c.db.select("funnels", { workspace_id: c.wsId }, { order: { column: "position", ascending: true } })).filter((f) => f.status !== "draft");
+    const stages = funnels.length ? await c.db.selectIn("funnel_stages", { workspace_id: c.wsId }, "funnel_id", funnels.map((f) => f.id)) : [];
+    const autos = stages.length ? await c.db.selectIn("stage_automations", { workspace_id: c.wsId, active: true }, "stage_id", stages.map((s) => s.id)) : [];
+    return json({
+      items: funnels.map((f) => ({
+        key: f.key, name: f.name, kind: f.kind, record_type: f.record_type,
+        stages: stages.filter((s) => s.funnel_id === f.id).sort((x, y) => x.position - y.position).map((s) => ({
+          name: s.name, wait_hours: s.wait_hours === null || s.wait_hours === undefined ? null : Number(s.wait_hours),
+          tasks: (Array.isArray(s.checklist) ? s.checklist : []).map((t: Row) => t.title),
+          steps: autos.filter((x) => x.stage_id === s.id).sort((x, y) => (x.position ?? 0) - (y.position ?? 0)).map((x) => ({ event: x.event, app: x.app ?? null, label: x.label ?? "" })),
+        })),
+      })),
+    });
+  }
+
   // ── Contact import (owners and the agency), 250 rows per call ──
   if (a === "import" && b === "contacts" && !d && method === "POST") {
     if (c.actor === "automation") return fail(403, "Automations send leads one by one");

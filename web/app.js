@@ -89,27 +89,32 @@
   if (phone()) $("gnav").classList.add("mini");
 
   // ── menu ──
+  // Menu as in the approved dashboard design. Inbox needs messaging, which comes later.
   const MENU = [
     ["journey", "Journey", "M3 12h4l3-8 4 16 3-8h4"],
     ["contacts", "Contacts", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21c0-4 3-7 7-7s7 3 7 7M17 4a4 4 0 0 1 0 8M22 21c0-3-2-6-5-7"],
     ["pipelines", "Pipelines", "M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v6h-4z"],
+    ["inbox", "Inbox", "M4 4h16v12H8l-4 4z", true],
+    ["tasks", "Tasks", "M9 11l3 3 8-8M20 12v7H4V5h11"],
     ["quotes", "Quotes & payments", "M3 6h18v13H3zM3 10h18"],
     ["content", "Content", "M4 5h16v14H4zM8 9h8M8 13h5"],
     ["approvals", "Approvals", "M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"],
+    ["automations", "Automations", "M13 2 4 14h7l-1 8 9-12h-7z"],
     ["reports", "Reports", "M4 20V10M10 20V4M16 20v-7M22 20H2"],
     ["requests", "Change requests", "M12 5v14M5 12h14"],
-    ["settings", "Telegram & settings", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M4 12h2M18 12h2M12 4v2M12 18v2"],
+    ["settings", "Settings", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M4 12h2M18 12h2M12 4v2M12 18v2"],
   ];
-  // People, companies and tasks share one menu item (the side panel stays one screen tall).
-  const PEOPLE = [["contacts", "People"], ["companies", "Companies"], ["tasks", "Tasks"]];
+  // People and companies share the Contacts menu item.
+  const PEOPLE = [["contacts", "People"], ["companies", "Companies"]];
   const menuKey = (v) => (PEOPLE.some(([k]) => k === v) ? "contacts" : v);
   const peopleTabs = (cur) => h("div", { class: "row", role: "tablist", style: "margin-bottom:14px;flex-wrap:wrap" }, PEOPLE.map(([k, label]) =>
     h("button", { class: `btn small${k === cur ? " primary" : ""}`, type: "button", role: "tab", "aria-selected": String(k === cur), onclick: () => k !== cur && go(k) }, label)));
   const due = (t) => (t.due_at ? new Date(t.due_at) : null);
 
   function renderMenu(pending) {
-    $("menu").replaceChildren(...MENU.map(([key, label, d]) =>
-      h("button", { class: `nav${menuKey(S.view) === key ? " on" : ""}`, type: "button", "aria-current": menuKey(S.view) === key ? "page" : null, onclick: () => go(key) },
+    $("menu").replaceChildren(...MENU.map(([key, label, d, soon]) => soon
+      ? h("div", { class: "nav soon", title: "Coming later" }, h("span", { class: "chip" }, icon(d)), h("span", { class: "t", text: label }), h("span", { class: "soonTag t", text: "SOON" }))
+      : h("button", { class: `nav${menuKey(S.view) === key ? " on" : ""}`, type: "button", "aria-current": menuKey(S.view) === key ? "page" : null, onclick: () => go(key) },
         h("span", { class: "chip" }, icon(d)), h("span", { class: "t", text: label }),
         key === "approvals" && pending ? h("span", { class: "badge t", text: String(pending) }) : null)));
   }
@@ -134,22 +139,59 @@
   const VIEWS = {
     async journey(el) {
       $("title").textContent = "Your customer journey, live";
-      const { items } = await wsApi("GET", "/funnels");
-      if (!items.length) return el.replaceChildren(h("div", { class: "card" }, h("p", { text: "No funnels yet. Pankaj sets them up for your business." })));
-      const cards = items.map((f) => {
-        const top = Math.max(1, ...f.stages.map((s) => s.count));
+      $("actions").append(h("button", { class: "btn primary", type: "button", onclick: () => contactForm() }, "+ New contact"));
+      const [{ items }, week, month, { items: quotes }, { items: aps }, { items: people }] = await Promise.all([
+        wsApi("GET", "/funnels"), wsApi("GET", "/reports?days=7"), wsApi("GET", "/reports?days=30"),
+        wsApi("GET", "/quotes?status=sent&limit=200"), wsApi("GET", "/approvals"), wsApi("GET", "/contacts?limit=200")]);
+      S.pending = aps.length; renderMenu(S.pending);
+      const money = (o) => Object.entries(o || {}).map(([c, n]) => `${c} ${Number(n).toLocaleString("en-IN")}`).join(" · ") || "0";
+      const tile = (label, value, note) => { const v = h("div", { class: "kpi", text: "0" }); typeof value === "number" ? countUp(v, value) : (v.textContent = value); return h("div", { class: "card" }, h("div", { class: "muted", text: label }), v, note ? h("div", { class: "note", text: note }) : null); };
+      const top = Object.entries(week.leads.by_source || {}).sort((a, b) => b[1] - a[1])[0];
+      const kpis = h("section", { class: "grid4", "aria-label": "Key numbers" },
+        tile("New leads this week", week.leads.total, top && week.leads.total ? `${Math.round((top[1] / week.leads.total) * 100)}% from ${top[0].replace(/_/g, " ")}` : null),
+        tile("Quotes waiting", quotes.length, null),
+        tile("Paid this month", money(month.payments.paid_total), `${fmt(month.payments.paid)} payments`),
+        tile("AI calls this week", week.calls.total, null));
+      const PLURAL = { contact: "contacts", company: "companies", deal: "deals", order: "orders", ticket: "tickets" };
+      const cards = items.length ? items.map((f) => {
+        const topN = Math.max(1, ...f.stages.map((s) => s.count));
         const total = h("span", { class: "muted", text: "0" });
         countUp(total, f.total);
-        const PLURAL = { contact: "contacts", company: "companies", deal: "deals", order: "orders", ticket: "tickets" };
         return h("button", { class: "card pick", type: "button", style: "display:block;width:100%;text-align:left;font:inherit;color:inherit", onclick: () => go("pipelines", { funnel: f.key }) },
           h("div", { class: "row", style: "justify-content:space-between" }, h("h3", { text: f.name }), total),
           h("div", { class: "kind", text: `${f.kind} · ${PLURAL[f.record_type] || f.record_type}` }),
           h("div", { class: "stages" }, f.stages.map((s, i) => h("div", { class: "stage-row" },
             h("span", { class: "muted", text: s.name }),
-            h("span", { class: "track" }, h("span", { class: `bar s${Math.min(i, 2)}`, style: `width:${s.count ? Math.max(8, Math.round(Math.sqrt(s.count / top) * 100)) : 0}%;animation-delay:${i * 0.1}s` })),
+            h("span", { class: "track" }, h("span", { class: `bar s${Math.min(i, 2)}`, style: `width:${s.count ? Math.max(8, Math.round(Math.sqrt(s.count / topN) * 100)) : 0}%;animation-delay:${i * 0.1}s` })),
             h("b", { text: fmt(s.count) })))));
-      });
-      el.replaceChildren(h("div", { class: "grid" }, cards));
+      }) : [h("div", { class: "card" }, h("p", { text: "No funnels yet. Pankaj sets them up for your business." }))];
+      const apCard = h("div", { class: "card" }, h("h3", { style: "margin:0 0 12px", text: "Waiting for your approval" }),
+        aps.length ? h("div", { style: "display:flex;flex-direction:column;gap:10px" }, aps.slice(0, 3).map((a) => {
+          const c = h("div", { class: "item", style: "cursor:default" }, h("div", { class: "kind", text: a.kind }), h("div", { style: "margin-top:4px", text: a.title }),
+            h("div", { class: "row", style: "margin-top:10px" }, h("button", { class: "btn primary small", type: "button", onclick: () => decide(a, "approved", c, undefined, "journey") }, "Approve"), h("button", { class: "btn small", type: "button", onclick: () => go("approvals") }, "Open")));
+          return c;
+        })) : h("p", { class: "muted", text: "Nothing is waiting for you." }));
+      const hot = people.filter((p) => (p.score ?? 0) > 0 && !p.erased_at).sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, 5);
+      const hotCard = h("div", { class: "card" }, h("h3", { style: "margin:0 0 8px", text: "Hot leads now" }),
+        hot.length ? hot.map((p) => h("button", { class: "hot", type: "button", onclick: () => contactDrawer(p.id) },
+          h("span", { class: "ini", text: (p.full_name || "?").split(/\s+/).map((x) => x[0]).join("").slice(0, 2).toUpperCase() }),
+          h("span", { style: "flex:1;min-width:0;text-align:left" }, h("b", { text: p.full_name }), h("div", { class: "muted", style: "font-size:12px", text: [p.source, ...(p.tags || [])].filter(Boolean).join(" · ") })),
+          h("span", { class: "score", text: String(p.score) }))) : h("p", { class: "muted", text: "Scores appear as your automations rate leads." }));
+      el.replaceChildren(kpis, h("div", { class: "split" }, h("div", { class: "grid" }, cards), h("aside", { style: "display:flex;flex-direction:column;gap:16px" }, apCard, hotCard)));
+    },
+
+    async automations(el) {
+      $("title").textContent = "Automations";
+      const { items } = await wsApi("GET", "/automations");
+      const EV = { enter: "When it arrives", wait: "If it waits", exit: "When it moves on" };
+      if (!items.length) return el.replaceChildren(h("div", { class: "card" }, h("p", { text: "No automations yet." })));
+      el.replaceChildren(h("p", { class: "muted", style: "margin-top:0", text: "Everything that runs for your business, stage by stage. To change something, raise a change request." }),
+        h("div", { style: "display:flex;flex-direction:column;gap:16px" }, items.map((f, i) => h("details", { class: "card", open: i === 0 ? true : null },
+          h("summary", { style: "cursor:pointer" }, h("b", { style: "font:600 17px 'Space Grotesk',sans-serif", text: f.name }), h("span", { class: "muted", text: (() => { const n = f.stages.reduce((t, s) => t + s.steps.length, 0); return ` · ${f.stages.length} stages · ${n} automation${n === 1 ? "" : "s"}`; })() })),
+          h("div", { class: "autogrid" }, f.stages.map((s) => h("div", { class: "item", style: "cursor:default" },
+            h("b", { text: s.name }),
+            s.steps.length ? h("ul", { style: "margin:8px 0 0;padding-left:0;list-style:none;display:flex;flex-direction:column;gap:6px" }, s.steps.map((x) => h("li", { style: "font-size:13px" }, x.app ? h("span", { class: "badge v", style: "margin-right:6px", text: x.app }) : null, h("span", { class: "muted", text: `${EV[x.event]}${x.event === "wait" && s.wait_hours ? ` (${s.wait_hours} h)` : ""}: ` }), x.label))) : h("div", { class: "muted", style: "font-size:13px;margin-top:6px", text: "Nothing automatic here." }),
+            s.tasks.length ? h("div", { class: "muted", style: "font-size:12px;margin-top:8px", text: `Tasks: ${s.tasks.join(" · ")}` }) : null)))))));
     },
 
     async contacts(el) {
@@ -194,7 +236,7 @@
       const { items } = await wsApi("GET", "/tasks?status=open&limit=200");
       items.sort((x, y) => (due(x)?.getTime() ?? Infinity) - (due(y)?.getTime() ?? Infinity));
       const now = Date.now();
-      el.replaceChildren(peopleTabs("tasks"), items.length
+      el.replaceChildren(items.length
         ? h("div", { class: "grid", style: "grid-template-columns:1fr" }, items.map((t) => {
             const box = h("input", { type: "checkbox", "aria-label": `Done: ${t.title}` });
             const row = h("label", { class: "card row", style: "gap:12px;align-items:center;cursor:pointer" }, box,
@@ -336,7 +378,7 @@
     },
 
     async settings(el) {
-      $("title").textContent = "Telegram & settings";
+      $("title").textContent = "Settings";
       const out = h("div");
       el.replaceChildren(h("div", { class: "card", style: "max-width:560px" },
         h("h3", { text: "Connect Telegram" }),
@@ -397,11 +439,11 @@
     document.body.append(gate);
   }
 
-  async function decide(a, decision, card, note) {
+  async function decide(a, decision, card, note, back = "approvals") {
     try {
       await wsApi("POST", `/approvals/${a.id}/decide`, { decision, note: note || undefined });
       card.classList.add("fly");
-      setTimeout(() => go("approvals"), 600);
+      setTimeout(() => go(back), 600);
     } catch (err) { toast(err.message); }
   }
 

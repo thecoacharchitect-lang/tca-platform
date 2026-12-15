@@ -155,3 +155,12 @@ tr.click{cursor:pointer}tr.click:hover td{background:#F7F3FF}
 .sim li{display:flex;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}.sim .t{flex:0 0 64px;color:var(--muted);font-size:12px}
 .tmpl{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
 .flow{font-size:12px;color:var(--muted);line-height:1.6}
+/* Journey (approved design): key numbers, funnels, approvals and hot leads side by side */
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:20px}
+@media (max-width:1000px){.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.kpi{font:600 30px 'Space Grotesk',sans-serif;margin-top:6px;color:var(--ink)}.card .note{font-size:12px;color:var(--violet);margin-top:4px}
+.split{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}.split>.grid{flex:999 1 560px;min-width:0}.split>aside{flex:1 1 300px;min-width:0}
+.hot{display:flex;align-items:center;gap:12px;width:100%;padding:10px 0;border:0;border-bottom:1px solid #EFECF8;background:none;font:inherit;color:inherit;cursor:pointer}
+.hot .ini{flex:0 0 36px;height:36px;border-radius:50%;display:grid;place-items:center;font:600 13px Inter,sans-serif;color:#2E1065;background:radial-gradient(circle at 32% 26%,#fff,#E4DBFF 42%,#9C85FF)}
+.hot .score{font:600 12px Inter,sans-serif;color:#0369A1}
+.autogrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;margin-top:14px}
