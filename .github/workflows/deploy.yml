@@ -64,7 +64,7 @@ jobs:
       - name: Make sure the queue exists
         run: |
           Q=tca-dispatch; [ "$TARGET" = staging ] && Q=tca-dispatch-staging
-          npx wrangler queues create "$Q" || echo "Queue $Q already exists"
+          if npx wrangler queues list 2>/dev/null | grep -q "$Q"; then echo "Queue $Q already exists"; else npx wrangler queues create "$Q"; fi
 
       - name: Deploy the Worker
         id: deploy
