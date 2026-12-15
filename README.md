@@ -17,6 +17,7 @@ Stack, same as Keystone: a Cloudflare Worker (TypeScript), Supabase (Postgres, M
 | 7 · Contact import + packs | CSV contact import (dedupe, batches, optional funnel), coach pack no-show path, agency/services pack |
 | 8 · B2B prospecting | `/prospects` (company + people), company matching, stage checklists → tasks, Companies and Tasks tabs |
 | 9 · B2B sales + operations | B2B sales, order fulfilment with export documents, account care, orders move to Paid when paid, unpaid invoices report |
+| Funnel builder + template library | Console screens to the approved design: build and edit any funnel visually (stages, several steps per event with their app, waits, tasks, exits), drafts that run nothing until the client approves, a test run that sends nothing, save as template; template library of built-in industry funnels plus saved ones; usage page; Billing and Connections marked "soon" |
 | 10 · Legal security | Draft agreement, privacy policy, DPA, terms of use at `/legal/…`; terms acceptance gate and records; person data download and erasure; retention clean-up |
 
 ## How funnels work
@@ -49,13 +50,15 @@ Stack, same as Keystone: a Cloudflare Worker (TypeScript), Supabase (Postgres, M
 | `GET …/contacts/<id>/data`, `POST …/contacts/<id>/erase`, `GET …/data-requests` | owner, agency | data requests |
 | `PATCH /admin/workspaces/<id>` (`status`), `GET …/audit` | agency | closing/reopening; activity log |
 | `GET /legal/<doc>` | anyone | legal drafts |
+| `/admin/workspaces/<id>/funnel-list`, `…/funnels/drafts`, `…/funnels/<key>/design` (GET/PUT), `…/status`, `…/simulate`, `…/send-for-approval`, `…/save-template`, `…/funnels/from-template` | agency | funnel builder |
+| `GET /admin/templates`, `DELETE /admin/templates/<key>` | agency | template library |
 | `POST /telegram/webhook` | Telegram (secret header) | bot |
 
 Keystone signs each call to the platform: `X-Keystone-Timestamp` (Unix seconds, within 5 minutes) and `X-Keystone-Signature` = hex HMAC-SHA256 of `<timestamp>.<body>` with `KEYSTONE_SHARED_SECRET`. The platform signs its calls to Keystone's `/hook/<path>` the same way and adds `Idempotency-Key`.
 
 ## Run and check
 
-- `npm test`: 88 tests.
+- `npm test`: 98 tests.
 - `npm run typecheck`, `npm run build:check`.
 - Migrations 0000–0006 + `test/rls_check*.sql` (`rls_check_schema.sql` proves Keystone's own tables are untouched) on a local Postgres (with `test/rls_auth_stub.sql`) check row-level security for real.
 - `npx vite-node scripts/local-server.ts`: local preview with sample data at `http://localhost:8788/app` and `/console`.

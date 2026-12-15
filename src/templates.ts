@@ -13,6 +13,8 @@ export interface StageDef {
   enter?: string;
   wait?: string;
   exit?: string;
+  /** Several steps per event, each with the app it uses (saved from the builder). */
+  steps?: { event: "enter" | "wait" | "exit"; app?: string | null; label: string; path: string }[];
   /** Tasks created when a record enters this stage. {name} becomes the record's name. */
   checklist?: { title: string; due_hours?: number }[];
 }
@@ -63,8 +65,14 @@ export function checkDef(def: unknown): FunnelDef {
   return d;
 }
 
+/** "{ws}/quote-followup" → "Quote followup" (a readable default the builder can rename). */
+const stepLabel = (path: string) => {
+  const t = path.split("/").pop()!.replace(/[-_]+/g, " ").trim();
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
+
 /** Creates funnels (skipping keys that already exist), then their links. */
-export async function installFunnels(db: Db, workspace: Row, defs: FunnelDef[]): Promise<{ created: string[]; skipped: string[]; links: number }> {
+export async function installFunnels(db: Db, workspace: Row, defs: FunnelDef[], opts: { status?: "draft" | "live" } = {}): Promise<{ created: string[]; skipped: string[]; links: number }> {
   const ws = workspace.id;
   const created: string[] = [];
   const skipped: string[] = [];
@@ -77,13 +85,19 @@ export async function installFunnels(db: Db, workspace: Row, defs: FunnelDef[]):
       skipped.push(d.key);
       continue;
     }
-    const f = await db.insert("funnels", { workspace_id: ws, key: d.key, name: d.name, record_type: d.record_type, kind: d.kind ?? "main", position: pos++ });
+    const f = await db.insert("funnels", { workspace_id: ws, key: d.key, name: d.name, record_type: d.record_type, kind: d.kind ?? "main", position: pos++, status: opts.status ?? "live" });
     ids.set(d.key, f.id);
     for (const [i, s] of d.stages.entries()) {
       const st = await db.insert("funnel_stages", { workspace_id: ws, funnel_id: f.id, key: s.key, name: s.name, position: i, wait_hours: s.wait_hours ?? null, checklist: (s.checklist ?? []).map((t) => ({ title: t.title.trim(), due_hours: t.due_hours ?? null })) });
-      for (const ev of ["enter", "wait", "exit"] as const) {
-        const path = s[ev];
-        if (path) await db.insert("stage_automations", { workspace_id: ws, stage_id: st.id, event: ev, keystone_path: path.replace(/\{ws\}/g, workspace.slug), label: `${s.name} · ${ev}`, active: true });
+      if (s.steps?.length) {
+        for (const [j, x] of s.steps.entries()) {
+          await db.insert("stage_automations", { workspace_id: ws, stage_id: st.id, event: x.event, keystone_path: x.path.replace(/\{ws\}/g, workspace.slug), label: x.label, app: x.app ?? null, position: j, active: true });
+        }
+      } else {
+        for (const ev of ["enter", "wait", "exit"] as const) {
+          const path = s[ev];
+          if (path) await db.insert("stage_automations", { workspace_id: ws, stage_id: st.id, event: ev, keystone_path: path.replace(/\{ws\}/g, workspace.slug), label: stepLabel(path), active: true, position: 0 });
+        }
       }
     }
     created.push(d.key);
@@ -93,7 +107,10 @@ export async function installFunnels(db: Db, workspace: Row, defs: FunnelDef[]):
     if (!created.includes(d.key)) continue;
     for (const l of d.links ?? []) {
       const to = ids.get(l.to);
-      if (!to) throw new ValidationError([`${d.key}: linked funnel ${l.to} does not exist`]);
+      if (!to) {
+        if (opts.status === "draft") continue; // a single template: links to funnels this workspace doesn't have are dropped
+        throw new ValidationError([`${d.key}: linked funnel ${l.to} does not exist`]);
+      }
       await db.insert("funnel_links", { workspace_id: ws, from_funnel_id: ids.get(d.key), exit_event: l.exit_event, to_funnel_id: to, to_stage_key: l.to_stage ?? null });
       links++;
     }

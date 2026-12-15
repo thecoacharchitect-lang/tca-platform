@@ -2,6 +2,15 @@
 
 Decisions and progress, newest first.
 
+## 2026-12-15 — Platform-first: cleanup + funnel builder + template library
+- Pankaj: build the platform first, then add clients one by one. Client setup notes, client names and client-specific Keystone flows moved out of the platform; demo data uses made-up businesses; packs are generic industry templates. Keystone brief now covers the generic connection only.
+- The approved console design had a Custom funnel builder and Template library that hadn't been built (a JSON box stood in). Built both:
+  - Migration 0007: funnel `status` (draft/live), step `app` + order, `funnel_templates` (agency only).
+  - Builder: stages (add, rename, reorder, remove — refused while records are inside), On enter / While waiting / On exit steps with their app and Keystone path, wait hours, tasks on entry, entry list, exits to other funnels; Save changes; Test run (sends nothing); Save as template; new funnels start as drafts, take no records, are hidden from the client, and go live when the client approves "New process: …" in the dashboard or Telegram.
+  - Template library: built-in industry funnels + saved templates; "Add and open in builder" installs as a draft with the workspace's own paths.
+  - Console menu as designed: Clients, Funnel builder, Template library, Change requests, Usage & fair-use, Alerts, Billing (soon), Connections (soon).
+- 98 tests; all migrations twice on Postgres; clients can't see templates or publish funnels themselves.
+
 ## 2026-12-15 — Database moved into Keystone's Supabase project
 - Decision (Pankaj): Supabase free limit reached (AyeCircle + Keystone are both live), so no new project. The platform uses Keystone's project with its own `tca` schema.
 - Migration 0000 creates the schema and grants; all migrations set `search_path = tca`; extensions go to `extensions`. The database client sends the schema with every request (`SUPABASE_SCHEMA`, default `tca`).

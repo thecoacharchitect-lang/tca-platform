@@ -135,7 +135,7 @@ describe("Sprint 2 · moving through funnels", () => {
     await enter("lead", c.id);
     const b = await asUser(w, "GET", `/api/w/${ws}/funnels/lead`);
     expect(b.body.stages[0].items[0].label).toBe("Ayesha");
-    expect(b.body.stages[1].automations).toEqual([{ event: "wait", label: "Engaged · wait" }]);
+    expect(b.body.stages[1].automations).toEqual([{ event: "wait", label: "Ai call followup" }]);
     expect(b.body.exits).toEqual(expect.arrayContaining(["qualified", "not_ready"]));
     const fs = await asUser(w, "GET", `/api/w/${ws}/contacts/${c.id}/funnels`);
     expect(fs.body.items[0]).toMatchObject({ funnel: "lead", stage: "captured", status: "active" });

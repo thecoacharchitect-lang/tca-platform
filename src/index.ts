@@ -11,6 +11,7 @@ import { bearer, jwtSub, looksLikeLiveJwt, safeEqual, verifyKeystone } from "./a
 import { Approvals, type Decision } from "./approvals";
 import { ASSETS, pageHeaders } from "./assets";
 import { acceptTerms, erasePerson, exportPerson, LEGAL, retention, termsStatus } from "./legal";
+import { createDraft, getDesign, saveDesign, setStatus, simulate, toTemplate } from "./builder";
 import { importContacts, parseCsv, rowsToContacts, IMPORT_BATCH } from "./importer";
 import { Crm, NotFound, type Actor } from "./crm";
 import { DbError, PostgrestDb, type Db, type Row } from "./db";
@@ -19,7 +20,7 @@ import { KeystoneSender, Outbox, type RetryScheduler, type Sender } from "./outb
 import { DurableTimers, QueueRetries } from "./runtime";
 import { ENTITIES, isUuid, validate, ValidationError, type Field } from "./schema";
 import { BotApi, TelegramBot, type TelegramApi } from "./telegram";
-import { checkDef, installFunnels, PACKS } from "./templates";
+import { checkDef, installFunnels, PACKS, type FunnelDef } from "./templates";
 import { report, upsertMetrics } from "./reports";
 
 export { FunnelTimer } from "./runtime";
@@ -208,7 +209,7 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
   const isAgency = !c.token && c.actor !== "automation";
   if (wsRow.status === "closing" && method !== "GET" && !isAgency) return fail(403, `This workspace is closing; data will be deleted after ${wsRow.delete_after}. Export it from the dashboard.`);
   const engine = () => new FunnelEngine(c.db, c.outbox, c.deps.timers(c.env), c.wsId, c.actor);
-  const approvals = () => new Approvals(c.actor === "automation" || !c.token ? c.deps.serviceDb(c.env) : c.db, c.wsId, c.outbox, c.bot);
+  const approvals = () => new Approvals(c.actor === "automation" || !c.token ? c.deps.serviceDb(c.env) : c.db, c.wsId, c.outbox, c.bot, c.deps.serviceDb(c.env));
   const [a, b, d] = rest;
 
   if (!a) return method === "GET" ? json({ workspace: await crm.workspace() }) : fail(405, "Method not allowed");
@@ -512,6 +513,17 @@ async function adminRoute(env: Env, deps: Deps, req: Request, parts: string[], u
   const body = async () => parseJson(await readBody(req));
 
   if (parts[1] === "overview" && parts.length === 2 && method === "GET") return json({ items: await overview(db) });
+  // ── Template library: built-in industry funnels + the agency's saved ones ──
+  if (parts[1] === "templates" && parts.length === 2 && method === "GET") {
+    const builtIn = Object.entries(PACKS).flatMap(([pk, p]) => p.funnels.map((f) => ({ key: `pack:${pk}:${f.key}`, name: f.name, industry: p.name.replace(/ pack.*$/i, ""), record_type: f.record_type, stages: f.stages.map((x) => x.name), built_in: true })));
+    const saved = (await deps.serviceDb(env).select("funnel_templates", {}, { order: { column: "created_at" }, limit: 500 })).map((t) => ({ key: t.key, name: t.name, industry: t.industry ?? "Saved", record_type: t.record_type, stages: (t.def?.stages ?? []).map((x: Row) => x.name), built_in: false, created_at: t.created_at }));
+    return json({ items: [...saved, ...builtIn] });
+  }
+  if (parts[1] === "templates" && parts[2] && parts.length === 3 && method === "DELETE") {
+    if (parts[2].startsWith("pack:")) return fail(400, "Built-in templates can't be deleted");
+    const n = await deps.serviceDb(env).deleteWhere("funnel_templates", { key: parts[2] });
+    return n ? noContent() : fail(404, "Template not found");
+  }
   if (parts[1] === "packs" && parts.length === 2 && method === "GET") {
     return json({ items: Object.entries(PACKS).map(([key, p]) => ({ key, name: p.name, funnels: p.funnels.map((f) => f.name) })) });
   }
@@ -593,6 +605,44 @@ async function adminRoute(env: Env, deps: Deps, req: Request, parts: string[], u
       const userId = await deps.inviteUser(env, String(data.email));
       return json({ member: await db.insert("workspace_members", { workspace_id: wsId, user_id: userId, role: data.role }) }, 201);
     }
+    // ── Funnel builder ──
+    if (sub[0] === "funnel-list" && sub.length === 1 && method === "GET") {
+      return json({ items: (await db.select("funnels", { workspace_id: wsId }, { order: { column: "position", ascending: true } })).map((f) => ({ key: f.key, name: f.name, kind: f.kind, record_type: f.record_type, status: f.status ?? "live" })) });
+    }
+    if (sub[0] === "funnels" && sub[1] === "drafts" && sub.length === 2 && method === "POST") return json(await createDraft(db, wsId, (await body()) as Row), 201);
+    if (sub[0] === "funnels" && sub[1] === "from-template" && sub.length === 2 && method === "POST") {
+      const key = field(await body(), "template");
+      const def = await findTemplate(db, key);
+      if (!def) throw new ValidationError(["unknown template"]);
+      return json(await installFunnels(db, ws, [checkDef(def)], { status: "draft" }), 201);
+    }
+    if (sub[0] === "funnels" && sub[1] && sub.length === 3) {
+      const key = sub[1];
+      if (sub[2] === "design" && method === "GET") return json(await getDesign(db, wsId, key));
+      if (sub[2] === "design" && method === "PUT") return json(await saveDesign(db, wsId, key, (await body()) as never));
+      if (sub[2] === "status" && method === "POST") {
+        const st = field(await body(), "status");
+        if (st !== "draft" && st !== "live") throw new ValidationError(["status must be draft or live"]);
+        return json(await setStatus(db, wsId, key, st));
+      }
+      if (sub[2] === "simulate" && method === "GET") return json({ steps: simulate(await getDesign(db, wsId, key)) });
+      if (sub[2] === "send-for-approval" && method === "POST") {
+        const d = await getDesign(db, wsId, key);
+        if (d.funnel.status !== "draft") throw new ValidationError(["only a draft can be sent for approval"]);
+        const lines = d.stages.map((s: Row, i: number) => `${i + 1}. ${s.name}${s.steps.length ? `: ${s.steps.map((x: Row) => x.label).join("; ")}` : ""}${s.wait_hours ? ` (follow-up after ${s.wait_hours} h)` : ""}`);
+        const approval = await new Approvals(db, wsId, outbox, makeBot(env, deps, outbox), db).create({ kind: "funnel", title: `New process: ${d.funnel.name}`, body: lines.join("\n").slice(0, 4000), payload: { funnel_key: key } });
+        return json({ approval }, 201);
+      }
+      if (sub[2] === "save-template" && method === "POST") {
+        const b = ((await body()) ?? {}) as Row;
+        const def = toTemplate(await getDesign(db, wsId, key), ws.slug);
+        const tkey = typeof b.key === "string" && b.key ? b.key : `${def.key}_${Date.now().toString(36)}`;
+        if (!/^[a-z][a-z0-9_]{1,60}$/.test(tkey)) throw new ValidationError(["template key must be lower-case letters, numbers and _"]);
+        if ((await db.select("funnel_templates", { key: tkey }, { limit: 1 })).length) return fail(409, `A template called ${tkey} already exists`);
+        const row = await db.insert("funnel_templates", { key: tkey, name: typeof b.name === "string" && b.name ? b.name.slice(0, 120) : def.name, industry: typeof b.industry === "string" ? b.industry.slice(0, 60) : null, record_type: def.record_type, def, created_at: new Date().toISOString() });
+        return json({ template: row }, 201);
+      }
+    }
     if (sub[0] === "funnels" && sub[1] === "install" && sub.length === 2 && method === "POST") {
       const pack = PACKS[field(await body(), "pack")];
       if (!pack) throw new ValidationError(["unknown pack"]);
@@ -606,6 +656,17 @@ async function adminRoute(env: Env, deps: Deps, req: Request, parts: string[], u
     return workspaceRoute({ env, deps, db, wsId, actor: "user", userId: null, url, method, body, outbox, bot: makeBot(env, deps, outbox) }, sub);
   }
   return fail(404, "Not found");
+}
+
+/** A template by key: "pack:<pack>:<funnel>" for built-in ones, or a saved template's key. */
+async function findTemplate(db: Db, key: string): Promise<FunnelDef | null> {
+  if (typeof key !== "string" || !key) return null;
+  if (key.startsWith("pack:")) {
+    const [, pk, fk] = key.split(":");
+    return PACKS[pk]?.funnels.find((f) => f.key === fk) ?? null;
+  }
+  const [saved] = await db.select("funnel_templates", { key }, { limit: 1 });
+  return (saved?.def as FunnelDef) ?? null;
 }
 
 /** One row per workspace for the agency console. */

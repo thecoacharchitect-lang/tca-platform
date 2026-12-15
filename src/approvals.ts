@@ -32,6 +32,8 @@ export class Approvals {
     readonly workspaceId: string,
     private readonly outbox?: Outbox,
     private readonly notifier?: ApprovalNotifier,
+    /** Service-key database, for effects a client can't write themselves (publishing an approved funnel). */
+    private readonly service?: Db,
   ) {}
 
   async list(status = "pending", limit = 50): Promise<Row[]> {
@@ -83,6 +85,10 @@ export class Approvals {
         payload: { approval_id: row.id, via: opts.via },
         actor: "user",
       });
+    }
+    // A new process the client approved goes live.
+    if (row.kind === "funnel" && decision === "approved" && typeof row.payload?.funnel_key === "string") {
+      await (this.service ?? this.db).updateWhere("funnels", { workspace_id: this.workspaceId, key: row.payload.funnel_key, status: "draft" }, { status: "live" });
     }
     if (row.callback_path && this.outbox) {
       await this.outbox.enqueue({

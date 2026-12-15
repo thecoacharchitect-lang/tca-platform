@@ -67,7 +67,7 @@ export class FunnelEngine {
 
   /** Every funnel with how many records sit in each stage (the Journey view). */
   async overview(): Promise<Row[]> {
-    const funnels = await this.db.select("funnels", { workspace_id: this.workspaceId }, { order: { column: "position", ascending: true } });
+    const funnels = (await this.db.select("funnels", { workspace_id: this.workspaceId }, { order: { column: "position", ascending: true } })).filter((f) => f.status !== "draft");
     const out: Row[] = [];
     for (const f of funnels) {
       const { stages } = await this.loadBy({ id: f.id });
@@ -113,6 +113,7 @@ export class FunnelEngine {
   /** Puts a record into a funnel (first stage unless given). Entering twice is harmless. */
   async enter(key: string, recordId: string, stageKey?: string, depth = 0): Promise<Row> {
     const { funnel, stages } = await this.load(key);
+    if (funnel.status === "draft") throw new ValidationError([`${funnel.name} is still a draft`]);
     if (!stages.length) throw new ValidationError([`funnel ${key} has no stages`]);
     const stage = stageKey ? stages.find((s) => s.key === stageKey) : stages[0];
     if (!stage) throw new ValidationError([`stage ${stageKey} is not in funnel ${key}`]);

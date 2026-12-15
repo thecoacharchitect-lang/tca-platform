@@ -128,3 +128,30 @@ tr.click{cursor:pointer}tr.click:hover td{background:#F7F3FF}
 @media (max-width:760px){.shell{align-content:flex-start}}
 .legal{max-width:760px;margin:0 auto;padding:32px 20px 64px;line-height:1.6}.legal h1{margin-bottom:8px}.legal h2{margin-top:28px}.legal li{margin:4px 0}
 .gate{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(60,40,140,.18);backdrop-filter:blur(8px)}
+/* Funnel builder */
+.nav.soon{opacity:.5;cursor:default}.nav.soon:hover{transform:none;background:none}.soonTag{margin-left:auto;font:700 9.5px Inter,sans-serif;letter-spacing:.12em;color:var(--muted)}
+.gnav.mini .soonTag{display:none}
+.chips{display:flex;flex-wrap:wrap;gap:10px}.chipbox{background:rgba(255,255,255,.75);border:1px solid var(--line);border-radius:12px;padding:9px 14px;font-size:13px}.chipbox span{color:var(--muted);margin-right:6px}
+.stagebar{display:flex;align-items:flex-start;gap:0;overflow-x:auto;padding:6px 4px 10px}
+.lnk{flex:0 0 28px;height:2px;align-self:flex-start;margin-top:44px;background:linear-gradient(90deg,var(--violet) 50%,transparent 50%) 0 0/12px 2px repeat-x;animation:dashmove .8s linear infinite}
+@keyframes dashmove{to{background-position:24px 0}}
+.stg{flex:1 0 140px;max-width:220px;text-align:left;font:inherit;color:var(--ink);padding:12px;border-radius:14px;border:1px solid var(--line);background:#FAF9FE;animation:enter .6s var(--ease) both}
+.stg .n{font-size:11px;color:var(--muted)}.stg b{display:block;font-size:14px;margin-top:4px}.stg .a{font-size:12px;color:var(--violet);margin-top:8px}
+.dash{flex:0 0 160px;border:1px dashed #D8D2EC;border-radius:14px;padding:10px 12px;box-sizing:border-box;font-size:12px;color:var(--muted)}
+.dash .h{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--violet);font-weight:600}
+.dash.sky{border-color:#BAE6FD}.dash.sky .h{color:#0369A1}
+.cols3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media (max-width:1100px){.cols3{grid-template-columns:1fr}}
+.steprow{display:flex;gap:8px;align-items:flex-start;background:#FAF9FE;border:1px solid var(--line);border-radius:12px;padding:8px;animation:enter .45s var(--ease) both}
+.steprow .grow{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.steprow input,.steprow select{padding:7px 9px;border-radius:10px;font-size:13px;width:100%;box-sizing:border-box}
+.steprow .path{font:12px ui-monospace,Menlo,monospace;color:var(--ink2)}
+.appsel{flex:0 0 108px;width:108px !important;font-weight:600;color:#fff !important;background:linear-gradient(170deg,#9F88FF,var(--violet) 55%,#4B2FD0) !important;border:0 !important}
+.appsel option{color:var(--ink);background:#fff}
+.x{flex:0 0 30px;height:30px;border-radius:10px;border:1px solid var(--line);background:#fff;cursor:pointer;color:var(--muted);font:600 14px Inter,sans-serif}
+.addstep{height:36px;border-radius:10px;border:1px dashed #D8D2EC;background:none;color:var(--muted);font:500 13px Inter,sans-serif;cursor:pointer;width:100%}
+.addstep:hover{border-color:var(--violet2);color:var(--violet)}
+.dirty{font-size:12px;color:var(--orchid);font-weight:600}
+.sim li{display:flex;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}.sim .t{flex:0 0 64px;color:var(--muted);font-size:12px}
+.tmpl{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
+.flow{font-size:12px;color:var(--muted);line-height:1.6}
