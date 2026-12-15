@@ -2,6 +2,11 @@
 
 Decisions and progress, newest first.
 
+## 2026-12-15 — Onboarding safety + deploy button
+- Onboarding checks every funnel link before creating anything and removes the new workspace if installing still fails (parked item closed).
+- `.github/workflows/deploy.yml`: runs only on Pankaj's click (staging/production, type DEPLOY): tests → checks all secrets exist → queue → deploy → secrets to Cloudflare in one bulk call (never printed) → Telegram webhook → health check → links in the summary. `checks.yml` runs tests on every push. `docs/GO_LIVE.md` lists every step and secret.
+- 101 tests.
+
 ## 2026-12-15 — Platform-first: cleanup + funnel builder + template library
 - Pankaj: build the platform first, then add clients one by one. Client setup notes, client names and client-specific Keystone flows moved out of the platform; demo data uses made-up businesses; packs are generic industry templates. Keystone brief now covers the generic connection only.
 - The approved console design had a Custom funnel builder and Template library that hadn't been built (a JSON box stood in). Built both:

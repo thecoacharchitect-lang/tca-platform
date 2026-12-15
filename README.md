@@ -63,4 +63,4 @@ Keystone signs each call to the platform: `X-Keystone-Timestamp` (Unix seconds, 
 - Migrations 0000–0006 + `test/rls_check*.sql` (`rls_check_schema.sql` proves Keystone's own tables are untouched) on a local Postgres (with `test/rls_auth_stub.sql`) check row-level security for real.
 - `npx vite-node scripts/local-server.ts`: local preview with sample data at `http://localhost:8788/app` and `/console`.
 
-Nothing is deployed. Deploying needs Pankaj's approval.
+Nothing is deployed. Deploying needs Pankaj's approval: he clicks **Actions → Deploy → Run workflow** (staging or production, type DEPLOY). Steps and secrets: `docs/GO_LIVE.md`. Every push runs the tests (Checks); nothing deploys on push.

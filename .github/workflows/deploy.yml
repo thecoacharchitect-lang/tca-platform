@@ -1,0 +1,126 @@
+# Deploy button. Runs ONLY when Pankaj clicks Actions → Deploy → Run workflow.
+# Nothing deploys on push. Staging first; production only when chosen.
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Where to deploy"
+        required: true
+        default: staging
+        type: choice
+        options: [staging, production]
+      confirm:
+        description: "Type DEPLOY to confirm"
+        required: true
+        type: string
+
+concurrency:
+  group: deploy-${{ inputs.target }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    if: ${{ inputs.confirm == 'DEPLOY' }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      TARGET: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Check before deploying (tests + types)
+        run: npm test && npm run typecheck
+
+      - name: Check every secret is set (names only, never values)
+        env:
+          S1: ${{ secrets.SUPABASE_URL }}
+          S2: ${{ secrets.SUPABASE_ANON_KEY }}
+          S3: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          S4: ${{ secrets.ADMIN_TOKEN }}
+          S5: ${{ secrets.KEYSTONE_URL }}
+          S6: ${{ secrets.KEYSTONE_SHARED_SECRET }}
+          S7: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          S8: ${{ secrets.TELEGRAM_BOT_USERNAME }}
+          S9: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+        run: |
+          missing=""
+          for pair in SUPABASE_URL:S1 SUPABASE_ANON_KEY:S2 SUPABASE_SERVICE_KEY:S3 ADMIN_TOKEN:S4 KEYSTONE_URL:S5 KEYSTONE_SHARED_SECRET:S6 TELEGRAM_BOT_TOKEN:S7 TELEGRAM_BOT_USERNAME:S8 TELEGRAM_WEBHOOK_SECRET:S9 CLOUDFLARE_API_TOKEN:CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID:CLOUDFLARE_ACCOUNT_ID; do
+            name="${pair%%:*}"; var="${pair##*:}"
+            [ -n "${!var}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then echo "::error::Missing GitHub secrets:$missing"; exit 1; fi
+          if [ "${#S4}" -lt 32 ]; then echo "::error::ADMIN_TOKEN must be at least 32 characters"; exit 1; fi
+
+      - name: Make sure the queue exists
+        run: |
+          Q=tca-dispatch; [ "$TARGET" = staging ] && Q=tca-dispatch-staging
+          npx wrangler queues create "$Q" || echo "Queue $Q already exists"
+
+      - name: Deploy the Worker
+        id: deploy
+        run: |
+          npx wrangler deploy --env "$TARGET" | tee deploy.log
+          URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          if [ -z "$URL" ]; then echo "::error::Couldn't read the Worker's address from the deploy output"; exit 1; fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "Deployed to $URL"
+
+      - name: Put the secrets on Cloudflare
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          KEYSTONE_URL: ${{ secrets.KEYSTONE_URL }}
+          KEYSTONE_SHARED_SECRET: ${{ secrets.KEYSTONE_SHARED_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_BOT_USERNAME: ${{ secrets.TELEGRAM_BOT_USERNAME }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          APP_URL: ${{ secrets.APP_URL || steps.deploy.outputs.url }}
+        run: |
+          umask 077
+          jq -n 'env | {SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_KEY, ADMIN_TOKEN, KEYSTONE_URL, KEYSTONE_SHARED_SECRET, TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME, TELEGRAM_WEBHOOK_SECRET, APP_URL}' > "$RUNNER_TEMP/secrets.json"
+          npx wrangler secret bulk "$RUNNER_TEMP/secrets.json" --env "$TARGET"
+          rm -f "$RUNNER_TEMP/secrets.json"
+
+      - name: Connect the Telegram bot
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          HOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          URL: ${{ secrets.APP_URL || steps.deploy.outputs.url }}
+        run: |
+          curl -fsS -X POST "https://api.telegram.org/bot${TOKEN}/setWebhook" \
+            --data-urlencode "url=${URL}/telegram/webhook" \
+            --data-urlencode "secret_token=${HOOK_SECRET}" \
+            --data-urlencode 'allowed_updates=["message","callback_query"]' > /dev/null
+          echo "Telegram webhook set"
+
+      - name: Health check
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          for i in 1 2 3 4 5; do
+            if curl -fsS "$URL/health" | grep -q '"ok":true'; then echo "Healthy: $URL"; exit 0; fi
+            sleep 5
+          done
+          echo "::error::Health check failed at $URL/health"; exit 1
+
+      - name: Summary
+        run: |
+          echo "### Deployed to ${TARGET}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Dashboard: ${{ steps.deploy.outputs.url }}/app" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Agency console: ${{ steps.deploy.outputs.url }}/console" >> "$GITHUB_STEP_SUMMARY"
