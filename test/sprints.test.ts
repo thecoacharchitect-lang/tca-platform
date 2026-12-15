@@ -300,7 +300,7 @@ describe("Sprint 4 · agency console", () => {
       expect(r.headers.get("X-Frame-Options")).toBe("DENY");
     }
     const cfg = await call(w, "GET", "/app/config.json");
-    expect(cfg.body).toEqual({ supabaseUrl: "https://db.example", anonKey: "anon", telegramBot: "TCA_client_bot" });
+    expect(cfg.body).toEqual({ supabaseUrl: "https://db.example", anonKey: "anon", telegramBot: "TCA_client_bot", googleSignIn: false });
     expect((await call(w, "GET", "/app/../src/index.ts")).status).toBe(404);
   });
 

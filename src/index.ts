@@ -35,6 +35,8 @@ export interface Env {
   KEYSTONE_SHARED_SECRET?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_BOT_USERNAME?: string;
+  /** "on" once Google sign-in is switched on in Supabase (Authentication → Providers → Google). */
+  GOOGLE_SIGNIN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
   APP_URL?: string;
   DISPATCH_QUEUE?: Queue;
@@ -850,7 +852,7 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
     // ── Pages ──
     if (method === "GET" && (parts[0] === "app" || parts[0] === "console")) {
       if (parts[0] === "app" && parts[1] === "config.json") {
-        return json({ supabaseUrl: env.SUPABASE_URL, anonKey: env.SUPABASE_ANON_KEY, telegramBot: env.TELEGRAM_BOT_USERNAME ?? null });
+        return json({ supabaseUrl: env.SUPABASE_URL, anonKey: env.SUPABASE_ANON_KEY, telegramBot: env.TELEGRAM_BOT_USERNAME ?? null, googleSignIn: env.GOOGLE_SIGNIN === "on" });
       }
       const name = parts.length === 1 ? `${parts[0]}.html` : parts.slice(1).join("/");
       const asset = ASSETS[name];

@@ -170,3 +170,5 @@ tr.click{cursor:pointer}tr.click:hover td{background:#F7F3FF}
 .hot .score{font:600 12px Inter,sans-serif;color:#0369A1}
 .autogrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;margin-top:14px}
 #collapse svg{transition:transform .8s var(--ease)}.gnav.mini #collapse svg{transform:rotate(180deg)}
+
+[hidden] { display: none !important; }

@@ -2,7 +2,15 @@
 
 Decisions and progress, newest first.
 
-## 2026-12-15 — Agency access (not yet deployed)
+## 2026-12-15 — Deployed to staging: done-for-you + agency access
+
+- Pankaj approved: deploy everything to staging to test the done-for-you model.
+- Migrations 0009 and 0010 applied to Supabase (checked: the email lookup is callable only by the server). Pankaj added to the Agency team.
+- "Continue with Google" is hidden until Google sign-in is switched on (wrangler var GOOGLE_SIGNIN = "on").
+- Sign-in page says "Ask your agency for an invite" (not a person's name).
+- Sign-in links return to /app (fix from earlier today now live).
+
+## 2026-12-15 — Agency access
 
 - Pankaj asked: with "Client can edit" off, who does the work? Built it the way it will be used with a team:
   - **Agency team** (console → Clients → Agency team): agency admins sign in at the client dashboard and work in every client's workspace, even with the switch off. For staff who handle only some clients: invite them to that client as "Account manager (agency)".
