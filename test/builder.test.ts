@@ -160,3 +160,24 @@ describe("Client view of automations", () => {
     expect(sales.stages[0].steps[0]).toEqual(expect.objectContaining({ event: expect.any(String), label: expect.any(String) }));
   });
 });
+
+describe("Onboarding never leaves a half-made client", () => {
+  it("refuses links to funnels that don't exist before creating anything", async () => {
+    const before = w.db.tables.get("workspaces")!.length;
+    const r = await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "brokenco", name: "Broken Co", plan: "starter" }, funnels: [{ key: "lead", name: "Lead", record_type: "contact", stages: [{ key: "new", name: "New" }], links: [{ exit_event: "won", to: "sales" }] }] });
+    expect(r.status).toBe(400);
+    expect(JSON.stringify(r.body)).toContain("linked funnel sales does not exist");
+    expect(w.db.tables.get("workspaces")!.length).toBe(before);
+  });
+
+  it("removes the new workspace if installing its funnels fails midway", async () => {
+    const before = w.db.tables.get("workspaces")!.length;
+    const orig = w.db.insert.bind(w.db);
+    w.db.insert = async (t: string, row: any) => { if (t === "funnel_stages" && row.key === "boom") throw new Error("database hiccup"); return orig(t, row); };
+    const r = await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "flakyco", name: "Flaky Co", plan: "starter" }, funnels: [{ key: "lead", name: "Lead", record_type: "contact", stages: [{ key: "ok", name: "OK" }, { key: "boom", name: "Boom" }] }] });
+    w.db.insert = orig;
+    expect(r.status).toBeGreaterThanOrEqual(500);
+    expect(w.db.tables.get("workspaces")!.length).toBe(before);
+    expect(w.db.tables.get("workspaces")!.some((x) => x.slug === "flakyco")).toBe(false);
+  });
+});

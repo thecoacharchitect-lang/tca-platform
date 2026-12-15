@@ -568,8 +568,19 @@ async function adminRoute(env: Env, deps: Deps, req: Request, parts: string[], u
     if (packKey !== undefined && !PACKS[packKey]) throw new ValidationError(["unknown pack"]);
     const extra = Array.isArray(spec?.funnels) ? spec.funnels.map(checkDef) : [];
     const invites = Array.isArray(spec?.invites) ? spec.invites.map((i: unknown) => validate({ email: { type: "email", required: true }, role: { type: "string", required: true, oneOf: ROLES } }, i)) : [];
+    // Check every funnel link before creating anything, then roll back if installing still fails.
+    const defs = [...(packKey ? PACKS[packKey].funnels : []), ...extra];
+    const keys = new Set(defs.map((d) => d.key));
+    const missing = defs.flatMap((d) => (d.links ?? []).filter((l) => !keys.has(l.to)).map((l) => `${d.key}: linked funnel ${l.to} does not exist`));
+    if (missing.length) throw new ValidationError(missing);
     const ws = await db.insert("workspaces", data);
-    const funnels = await installFunnels(db, ws, [...(packKey ? PACKS[packKey].funnels : []), ...extra]);
+    let funnels;
+    try {
+      funnels = await installFunnels(db, ws, defs);
+    } catch (err) {
+      await db.deleteWhere("workspaces", { id: ws.id }); // everything under it goes with it
+      throw err;
+    }
     const members: Row[] = [];
     const problems: string[] = [];
     for (const inv of invites) {
