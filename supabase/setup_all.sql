@@ -663,3 +663,7 @@ create table if not exists funnel_templates (
 alter table funnel_templates enable row level security;
 -- Agency only (service key); clients never see the template library.
 grant all on funnel_templates to service_role;
+
+-- ===== supabase/migrations/0008_fix_search_path.sql =====
+-- Supabase security advisor: give the updated_at trigger function a fixed search_path.
+alter function tca.touch_updated_at() set search_path = tca, public;
