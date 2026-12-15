@@ -7,7 +7,7 @@
  *   /keystone/...       Keystone automations writing into a workspace (signed with KEYSTONE_SHARED_SECRET)
  *   /telegram/webhook   the client Telegram bot
  */
-import { bearer, jwtSub, looksLikeLiveJwt, safeEqual, verifyKeystone } from "./auth";
+import { telegramHookSecret, bearer, jwtSub, looksLikeLiveJwt, safeEqual, verifyKeystone } from "./auth";
 import { Approvals, type Decision } from "./approvals";
 import { ASSETS, pageHeaders } from "./assets";
 import { acceptTerms, erasePerson, exportPerson, LEGAL, retention, termsStatus } from "./legal";
@@ -844,7 +844,8 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
     if (parts[0] === "telegram" && parts[1] === "webhook" && parts.length === 2 && method === "POST") {
       if (!(await deps.allow(env, "telegram"))) return fail(429, "Too many requests");
       const secret = req.headers.get("X-Telegram-Bot-Api-Secret-Token") ?? "";
-      if (!env.TELEGRAM_WEBHOOK_SECRET || !safeEqual(secret, env.TELEGRAM_WEBHOOK_SECRET)) return fail(401, "Not allowed");
+      const expected = env.TELEGRAM_WEBHOOK_SECRET || (env.TELEGRAM_BOT_TOKEN ? await telegramHookSecret(env.TELEGRAM_BOT_TOKEN) : "");
+      if (!expected || !safeEqual(secret, expected)) return fail(401, "Not allowed");
       const update = parseJson(await readBody(req)) as Row;
       const outbox = makeOutbox(env, deps);
       await makeBot(env, deps, outbox).handle(update);

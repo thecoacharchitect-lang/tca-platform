@@ -181,3 +181,16 @@ describe("Onboarding never leaves a half-made client", () => {
     expect(w.db.tables.get("workspaces")!.some((x) => x.slug === "flakyco")).toBe(false);
   });
 });
+
+describe("Telegram webhook secret derived from the bot token", () => {
+  it("accepts the derived secret when none is set, refuses anything else", async () => {
+    const { handle } = await import("../src/index");
+    const { telegramHookSecret } = await import("../src/auth");
+    const { env } = await import("./kit");
+    const e = { ...env, TELEGRAM_WEBHOOK_SECRET: undefined, TELEGRAM_BOT_TOKEN: "123:ABC" } as any;
+    expect(await telegramHookSecret("123:ABC")).toBe("f7e09e23f556f812d689b1ee162a21e8e64be3ec1c56265b23091b8086528860");
+    const send = (secret: string) => handle(new Request("https://tca.example/telegram/webhook", { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Bot-Api-Secret-Token": secret }, body: JSON.stringify({ update_id: 1 }) }), e, w.deps);
+    expect((await send("wrong")).status).toBe(401);
+    expect((await send(await telegramHookSecret("123:ABC"))).status).toBe(200);
+  });
+});

@@ -1,15 +1,17 @@
 # The Coach Architect platform Worker. Nothing here deploys by itself:
 # deploying needs Pankaj's approval and `wrangler deploy --env staging`.
-# Secrets (never in this file): SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_KEY,
-# ADMIN_TOKEN, KEYSTONE_URL, KEYSTONE_SHARED_SECRET, TELEGRAM_BOT_TOKEN,
-# TELEGRAM_BOT_USERNAME, TELEGRAM_WEBHOOK_SECRET, APP_URL.
+# The Supabase URL and anon key below are public by design (browsers receive them);
+# the database rules protect the data. Keystone's Supabase project, schema `tca`.
+# Secrets (never in this file): SUPABASE_SERVICE_KEY, ADMIN_TOKEN, KEYSTONE_URL,
+# KEYSTONE_SHARED_SECRET, TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME, APP_URL (optional).
+# The Telegram webhook secret is derived from the bot token.
 name = "tca-platform"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 
 [env.staging]
 name = "tca-platform-staging"
-vars = { ENVIRONMENT = "staging" }
+vars = { ENVIRONMENT = "staging", SUPABASE_URL = "https://qzjyauxvcbkdwdbryzac.supabase.co", SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF6anlhdXh2Y2JrZHdkYnJ5emFjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcyMjgzNzYsImV4cCI6MjExMjgwNDM3Nn0.kvJ7k2hlabDMpk1ME1iZdutTezCQpmhkQ9oblvwt7O8", SUPABASE_SCHEMA = "tca" }
 triggers = { crons = ["30 13 * * *"] }   # 19:00 IST: Telegram daily summary (the only schedule)
 durable_objects = { bindings = [{ name = "FUNNEL_TIMER", class_name = "FunnelTimer" }] }
 [[env.staging.queues.producers]]
@@ -22,7 +24,7 @@ max_retries = 3
 
 [env.production]
 name = "tca-platform"
-vars = { ENVIRONMENT = "production" }
+vars = { ENVIRONMENT = "production", SUPABASE_URL = "https://qzjyauxvcbkdwdbryzac.supabase.co", SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF6anlhdXh2Y2JrZHdkYnJ5emFjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcyMjgzNzYsImV4cCI6MjExMjgwNDM3Nn0.kvJ7k2hlabDMpk1ME1iZdutTezCQpmhkQ9oblvwt7O8", SUPABASE_SCHEMA = "tca" }
 triggers = { crons = ["30 13 * * *"] }
 durable_objects = { bindings = [{ name = "FUNNEL_TIMER", class_name = "FunnelTimer" }] }
 [[env.production.queues.producers]]

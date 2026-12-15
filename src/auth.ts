@@ -51,6 +51,9 @@ async function hmacHex(secret: string, message: string): Promise<string> {
 }
 
 /** Signature Keystone sends: hex HMAC-SHA256 of `<timestamp>.<body>` with the shared secret. */
+/** The Telegram webhook secret, derived from the bot token so there's one less secret to manage. */
+export const telegramHookSecret = (botToken: string) => hmacHex(botToken, "telegram-webhook");
+
 export const signKeystone = (secret: string, timestamp: string, body: string) => hmacHex(secret, `${timestamp}.${body}`);
 
 /** Checks X-Keystone-Timestamp (within 5 minutes) and X-Keystone-Signature. */
