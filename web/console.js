@@ -210,6 +210,11 @@
             e.target.replaceWith(items.length ? h("ul", { style: "max-height:220px;overflow:auto" }, items.slice(0, 50).map((a) => h("li", { text: `${new Date(a.at).toLocaleString("en-IN")} · ${a.actor_kind} · ${a.action}${a.target ? " · " + a.target : ""}` }))) : h("p", { class: "muted", text: "Nothing logged yet." }));
           } catch (err) { toast(err.message); }
         } }, "Show activity log"),
+        h("h3", { style: "margin-top:16px", text: "Client can edit" }),
+        h("p", { class: "muted", text: w.client_can_edit ? "On: the client can add and import contacts, move records and add notes themselves." : "Off (done-for-you): the client sees everything, approves, ticks off tasks and raises change requests. Your team and automations do the rest." }),
+        h("button", { class: w.client_can_edit ? "btn small" : "btn small primary", type: "button", onclick: async () => {
+          try { const r = await api("PATCH", `/workspaces/${w.id}`, { client_can_edit: !w.client_can_edit }); Object.assign(w, r.workspace); toast(w.client_can_edit ? "Client can edit: on" : "Client can edit: off"); workspace(w); } catch (err) { toast(err.message); }
+        } }, w.client_can_edit ? "Turn off (done-for-you)" : "Turn on"),
         h("h3", { style: "margin-top:16px", text: "Closing" }),
         h("p", { class: "muted", text: w.status === "closing" ? "Changes are stopped. The client can still read and download. Reopen to undo." : "Stops all changes now; the client keeps reading and downloading for 30 days, then everything is deleted." }),
         h("button", { class: w.status === "closing" ? "btn small primary" : "btn small", type: "button", onclick: async () => {

@@ -2,6 +2,13 @@
 
 Decisions and progress, newest first.
 
+## 2026-12-15 — Staging live; done-for-you switch (not yet deployed)
+- Staging deployed on Pankaj's go: database in Keystone's Supabase (`tca`), Wrangler 4, bot @tca_client_bot, side panel fixed to the locked shape. Live address: tca-platform-staging.thecoacharchitect.workers.dev.
+- Test client: The Coach Architect (agency pack), owner invite, terms accepted, Telegram linked.
+- Fixed (not deployed): sign-in links returned to localhost — the return address is now sent as `?redirect_to=…/app`.
+- "Client can edit" switch (migration 0009, not yet applied to Supabase, not deployed): off by default = done-for-you. Client people see everything, approve, tick off tasks, raise change requests, accept terms, link Telegram and handle data requests; adding/importing contacts, moving records, notes and other edits are refused by the server and by the database rules. The agency turns it on per client in the console. 103 tests; local Postgres check of the rules.
+- Before the next deploy: apply migration 0009 to Supabase, then deploy.
+
 ## 2026-12-15 — Onboarding safety + deploy button
 - Onboarding checks every funnel link before creating anything and removes the new workspace if installing still fails (parked item closed).
 - `.github/workflows/deploy.yml`: runs only on Pankaj's click (staging/production, type DEPLOY): tests → checks all secrets exist → queue → deploy → secrets to Cloudflare in one bulk call (never printed) → Telegram webhook → health check → links in the summary. `checks.yml` runs tests on every push. `docs/GO_LIVE.md` lists every step and secret.

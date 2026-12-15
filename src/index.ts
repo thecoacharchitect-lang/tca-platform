@@ -213,6 +213,19 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
   const engine = () => new FunnelEngine(c.db, c.outbox, c.deps.timers(c.env), c.wsId, c.actor);
   const approvals = () => new Approvals(c.actor === "automation" || !c.token ? c.deps.serviceDb(c.env) : c.db, c.wsId, c.outbox, c.bot, c.deps.serviceDb(c.env));
   const [a, b, d] = rest;
+  // Done-for-you: unless the agency switched "Client can edit" on, client people only see, approve and ask.
+  if (c.token && method !== "GET" && wsRow.client_can_edit !== true) {
+    const allowed = a === "approvals" || a === "terms" || a === "telegram" || (a === "requests" && method === "POST") || (a === "contacts" && d === "erase") || (a === "tasks" && !!b && !d && method === "PATCH");
+    if (!allowed) {
+      const [me] = await c.db.select("workspace_members", { workspace_id: c.wsId, user_id: c.userId ?? "" }, { limit: 1 });
+      if (!["builder", "account_manager"].includes(me?.role)) return fail(403, "Your agency takes care of this for you. Raise a change request if something should change.");
+    }
+    if (a === "tasks") {
+      const patch = ((await c.body()) ?? {}) as Row;
+      if (Object.keys(patch).some((k) => k !== "status")) return fail(403, "You can tick tasks off; your agency changes the rest.");
+      return json({ item: await crm.update("tasks", b, { status: field(patch, "status") }) });
+    }
+  }
 
   if (!a) return method === "GET" ? json({ workspace: await crm.workspace() }) : fail(405, "Method not allowed");
 
@@ -610,7 +623,13 @@ async function adminRoute(env: Env, deps: Deps, req: Request, parts: string[], u
     const ws = await crm.workspace();
     const sub = parts.slice(3);
     if (sub.length === 0 && method === "PATCH") {
-      const data = validate({ status: { type: "string", required: true, oneOf: ["active", "closing"] } }, await body());
+      const raw = ((await body()) ?? {}) as Row;
+      if (raw.client_can_edit !== undefined && raw.status === undefined) {
+        if (typeof raw.client_can_edit !== "boolean") throw new ValidationError(["client_can_edit must be true or false"]);
+        const [row] = await db.updateWhere("workspaces", { id: wsId }, { client_can_edit: raw.client_can_edit });
+        return json({ workspace: row });
+      }
+      const data = validate({ status: { type: "string", required: true, oneOf: ["active", "closing"] } }, raw);
       const patch = data.status === "closing" ? { status: "closing", delete_after: new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10) } : { status: "active", delete_after: null };
       const [row] = await db.updateWhere("workspaces", { id: wsId }, patch);
       return json({ workspace: row });
@@ -722,6 +741,7 @@ export async function overview(db: Db, now = new Date()): Promise<Row[]> {
       plan: ws.plan,
       kind: ws.kind,
       status: ws.status ?? "active",
+      client_can_edit: ws.client_can_edit === true,
       delete_after: ws.delete_after ?? null,
       contacts,
       in_funnels: inFunnels,

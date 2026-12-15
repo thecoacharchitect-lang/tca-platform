@@ -194,3 +194,31 @@ describe("Telegram webhook secret derived from the bot token", () => {
     expect((await send(await telegramHookSecret("123:ABC"))).status).toBe(200);
   });
 });
+
+describe("Done-for-you: client can edit is off by default", () => {
+  it("client sees, approves, requests and ticks tasks; editing is refused until the agency turns it on", async () => {
+    await A("PATCH", "", { client_can_edit: false });
+    const own = (m: string, p: string, b?: unknown) => asUser(w, m, `/api/w/${ws}${p}`, b);
+    expect((await own("GET", "/contacts")).status).toBe(200);
+    const blocked = await own("POST", "/contacts", { full_name: "Nope" });
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.error).toContain("Your agency takes care of this");
+    expect((await own("POST", "/import/contacts", { csv: "Name,Email\nA,a@x.com" })).status).toBe(403);
+
+    const lead = (await asKeystone(w, "POST", `/keystone/w/${ws}/leads`, { full_name: "Rohit", phone: "0501112222" })).body;
+    expect((await own("POST", `/memberships/${lead.membership.id}/move`, { stage: "engaged" })).status).toBe(403);
+    expect((await own("POST", "/requests", { title: "Change the welcome email" })).status).toBe(201);
+    const ap = (await asKeystone(w, "POST", `/keystone/w/${ws}/approvals`, { kind: "post", title: "x" })).body.approval;
+    expect((await own("POST", `/approvals/${ap.id}/decide`, { decision: "approved" })).status).toBe(200);
+
+    const t = (await A("POST", "/tasks", { title: "Issue tickets" })).body.item;
+    expect((await own("PATCH", `/tasks/${t.id}`, { status: "done" })).body.item.status).toBe("done");
+    expect((await own("PATCH", `/tasks/${t.id}`, { title: "renamed" })).status).toBe(403);
+
+    expect((await A("GET", "/../../overview".replace("/../..", ""))).status).not.toBe(500);
+    const on = await A("PATCH", "", { client_can_edit: true });
+    expect(on.body.workspace.client_can_edit).toBe(true);
+    expect((await own("POST", "/contacts", { full_name: "Now allowed" })).status).toBe(201);
+    expect((await A("PATCH", "", { client_can_edit: "yes" })).status).toBe(400);
+  });
+});

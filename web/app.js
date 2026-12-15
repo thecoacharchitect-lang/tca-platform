@@ -110,6 +110,8 @@
   const peopleTabs = (cur) => h("div", { class: "row", role: "tablist", style: "margin-bottom:14px;flex-wrap:wrap" }, PEOPLE.map(([k, label]) =>
     h("button", { class: `btn small${k === cur ? " primary" : ""}`, type: "button", role: "tab", "aria-selected": String(k === cur), onclick: () => k !== cur && go(k) }, label)));
   const due = (t) => (t.due_at ? new Date(t.due_at) : null);
+  // Done-for-you unless the agency switched "Client can edit" on for this workspace.
+  const canEdit = () => S.ws?.client_can_edit === true;
 
   function renderMenu(pending) {
     $("menu").replaceChildren(...MENU.map(([key, label, d, soon]) => soon
@@ -139,7 +141,7 @@
   const VIEWS = {
     async journey(el) {
       $("title").textContent = "Your customer journey, live";
-      $("actions").append(h("button", { class: "btn primary", type: "button", onclick: () => contactForm() }, "+ New contact"));
+      if (canEdit()) $("actions").append(h("button", { class: "btn primary", type: "button", onclick: () => contactForm() }, "+ New contact"));
       const [{ items }, week, month, { items: quotes }, { items: aps }, { items: people }] = await Promise.all([
         wsApi("GET", "/funnels"), wsApi("GET", "/reports?days=7"), wsApi("GET", "/reports?days=30"),
         wsApi("GET", "/quotes?status=sent&limit=200"), wsApi("GET", "/approvals"), wsApi("GET", "/contacts?limit=200")]);
@@ -196,7 +198,7 @@
 
     async contacts(el) {
       $("title").textContent = "Contacts";
-      $("actions").append(h("button", { class: "btn", type: "button", onclick: () => importForm() }, "Import CSV"), h("button", { class: "btn primary", type: "button", onclick: () => contactForm() }, "+ New contact"));
+      if (canEdit()) $("actions").append(h("button", { class: "btn", type: "button", onclick: () => importForm() }, "Import CSV"), h("button", { class: "btn primary", type: "button", onclick: () => contactForm() }, "+ New contact"));
       let items = (await wsApi("GET", "/contacts?limit=200")).items;
       const search = h("input", { type: "search", placeholder: "Search name, email or phone", "aria-label": "Search contacts", style: "width:min(420px,100%)" });
       const body = h("tbody");
@@ -264,9 +266,9 @@
           h("div", { class: "row", style: "justify-content:space-between" }, h("b", { text: st.name }), h("span", { class: "badge v", text: String(st.items.length) })),
           st.automations.length ? h("div", { class: "muted", text: `${st.automations.length} automation${st.automations.length > 1 ? "s" : ""}${st.wait_hours ? ` · waits ${st.wait_hours} h` : ""}` }) : null,
           st.items.map((it) => {
-            const card = h("div", { class: "item", draggable: "true", tabindex: "0", "data-id": it.membership_id },
+            const card = h("div", { class: "item", draggable: canEdit() ? "true" : null, tabindex: "0", "data-id": it.membership_id },
               h("b", { text: it.label }), h("div", { class: "muted", text: `since ${when(it.since)}` }),
-              exits.length ? h("select", { class: "small", "aria-label": `Outcome for ${it.label}`, style: "margin-top:8px;width:100%;padding:6px 8px", onchange: async (e) => {
+              exits.length && canEdit() ? h("select", { class: "small", "aria-label": `Outcome for ${it.label}`, style: "margin-top:8px;width:100%;padding:6px 8px", onchange: async (e) => {
                 if (!e.target.value) return;
                 try { await wsApi("POST", `/memberships/${it.membership_id}/exit`, { event: e.target.value }); toast(`${it.label}: ${e.target.value.replace(/_/g, " ")}`); go("pipelines"); } catch (err) { toast(err.message); }
               } }, h("option", { value: "", text: "Outcome…" }), exits.map((x) => h("option", { value: x, text: x.replace(/_/g, " ") }))) : null);
@@ -274,7 +276,7 @@
             card.addEventListener("dragend", () => card.classList.remove("dragging"));
             return card;
           }));
-        col.addEventListener("dragover", (e) => { e.preventDefault(); col.classList.add("drop"); });
+        if (canEdit()) col.addEventListener("dragover", (e) => { e.preventDefault(); col.classList.add("drop"); });
         col.addEventListener("dragleave", () => col.classList.remove("drop"));
         col.addEventListener("drop", async (e) => {
           e.preventDefault(); col.classList.remove("drop");
@@ -283,7 +285,7 @@
         });
         return col;
       });
-      el.replaceChildren(h("p", { class: "muted", text: "Drag a card to another stage. The automations for that stage start by themselves." }), h("div", { class: "board" }, cols));
+      el.replaceChildren(h("p", { class: "muted", text: canEdit() ? "Drag a card to another stage. The automations for that stage start by themselves." : "Where every record is right now. Your automations move them along." }), h("div", { class: "board" }, cols));
     },
 
     async approvals(el) {
@@ -532,7 +534,7 @@
         h("h3", { style: "margin-top:18px", text: "Funnels" }),
         fs.length ? h("ul", {}, fs.map((m) => h("li", { text: `${m.funnel_name}: ${m.stage_name}${m.status === "exited" ? ` (left: ${String(m.exit_event).replace(/_/g, " ")})` : ""}` }))) : h("p", { class: "muted", text: "Not in a funnel." }),
         h("h3", { style: "margin:18px 0 8px", text: "Timeline" }),
-        h("form", { style: "display:flex;flex-direction:column;gap:8px;margin-bottom:14px", onsubmit: async (e) => {
+        !canEdit() ? null : h("form", { style: "display:flex;flex-direction:column;gap:8px;margin-bottom:14px", onsubmit: async (e) => {
           e.preventDefault();
           if (!note.value.trim()) return;
           try { await wsApi("POST", "/activities", { contact_id: c.id, kind: "note.added", summary: note.value.trim().slice(0, 500) }); contactDrawer(id); } catch (err) { toast(err.message); }

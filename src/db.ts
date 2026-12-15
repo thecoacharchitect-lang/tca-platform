@@ -215,7 +215,10 @@ export class MemoryDb implements Db {
 
   async insert(table: string, row: Row): Promise<Row> {
     const now = new Date().toISOString();
-    const stored: Row = { id: crypto.randomUUID(), created_at: now, ...row };
+    // Test-only defaults. In the real database client_can_edit defaults to false; tests start with it on
+    // so older tests can act as hands-on clients, and the switch's own tests turn it off.
+    const defaults: Row = table === "workspaces" ? { status: "active", client_can_edit: true } : {};
+    const stored: Row = { id: crypto.randomUUID(), created_at: now, ...defaults, ...row };
     if (table !== "activities" && table !== "workspace_members") stored.updated_at = now;
     if (table === "activities" && !stored.occurred_at) stored.occurred_at = now;
     if (table === "dispatches" && this.t(table).some((r) => r.idempotency_key === stored.idempotency_key)) {
