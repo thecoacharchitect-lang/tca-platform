@@ -80,7 +80,10 @@
     const email = $("email").value.trim();
     $("loginMsg").textContent = "Sending…";
     const r = await fetch(`${S.cfg.supabaseUrl}/auth/v1/otp?redirect_to=${encodeURIComponent(`${location.origin}/app`)}`, { method: "POST", headers: { apikey: S.cfg.anonKey, "Content-Type": "application/json" }, body: JSON.stringify({ email, create_user: false }) });
-    $("loginMsg").textContent = r.ok ? "Check your email for the sign-in link." : "That email isn't set up yet. Ask your agency for an invite.";
+    $("loginMsg").textContent = r.ok ? "Check your email for the sign-in link."
+      : r.status === 429 ? "Too many sign-in emails were sent just now. Please try again in a few minutes."
+      : r.status >= 500 ? "Sign-in is having trouble right now. Please try again shortly."
+      : "That email isn't set up yet. Ask your agency for an invite.";
   });
   $("google").addEventListener("click", () => {
     location.href = `${S.cfg.supabaseUrl}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(location.origin + "/app")}`;
