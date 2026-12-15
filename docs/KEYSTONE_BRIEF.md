@@ -54,7 +54,7 @@ The platform calls this when a record enters, waits in or leaves a funnel stage,
 | `POST …/memberships/<id>/move` `{stage}`, `…/exit` `{event}` | move a record on (e.g. quote sent; paid → `won`) |
 | `POST …/approvals` `{kind, title, body?, preview_url?, contact_id?, deal_id?, callback_path}` | ask the client to approve; they get Telegram buttons |
 | `POST …/payments` `{amount, currency, status, provider, provider_ref, contact_id?/deal_id?/quote_id?}` | record a payment; the same `provider_ref` twice is ignored; a paid payment marks its quote accepted |
-| `POST …/metrics` `[{day, source, spend, impressions, clicks, leads}]` | daily ad numbers for the client's reports (same day + source is replaced) |
+| `POST …/metrics` `[{day, source, spend, currency, impressions, clicks, leads}]` | daily ad numbers for the client's reports (same day + source is replaced) |
 | `POST …/notify` `{text, link?}` | alert the client on Telegram (hot lead, delay) |
 
 Automations cannot delete records or decide approvals.
