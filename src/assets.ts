@@ -16,6 +16,8 @@ export function pageHeaders(type: string, supabaseUrl: string): Record<string, s
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
+    // Browsers only honour this over HTTPS (ignored on localhost).
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     "Content-Security-Policy": [
       "default-src 'self'",

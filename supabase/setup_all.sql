@@ -732,3 +732,96 @@ set search_path = tca, extensions, public;
 -- Timeline entries made by agency people say so, so a done-for-you client sees "your agency" did it.
 alter table activities drop constraint if exists activities_actor_check;
 alter table activities add constraint activities_actor_check check (actor in ('user', 'agency', 'automation', 'system'));
+
+-- ===== supabase/migrations/0012_tighten_client_rules.sql =====
+set search_path = tca, extensions, public;
+-- Found in end-to-end testing (16 Dec 2026). The database is the last line of defence: a signed-in
+-- person can call Supabase directly with their own session, not only through the platform.
+
+-- 1. Approvals are the client's decision. Agency admins see them but don't decide them
+--    (unless they are also an owner or approver of that workspace, e.g. the agency's own).
+create or replace function can_approve(ws uuid) returns boolean
+language sql stable security definer set search_path = tca, public as $$
+  select member_role(ws) in ('owner', 'approver');
+$$;
+
+-- 2. Whoever decides an approval is recorded as themselves, never as someone else.
+drop policy if exists approvals_decide on approvals;
+create policy approvals_decide on approvals for update to authenticated
+  using (can_approve(workspace_id) and status = 'pending')
+  with check (can_approve(workspace_id) and decided_by = auth.uid());
+
+-- 3. A done-for-you client may tick a task off (or back on), but not rename, re-date or reassign it.
+create or replace function tasks_client_tick_only() returns trigger
+language plpgsql security definer set search_path = tca, public as $$
+begin
+  if auth.uid() is not null and not can_write(new.workspace_id) then
+    if (to_jsonb(new) - 'status' - 'updated_at') is distinct from (to_jsonb(old) - 'status' - 'updated_at') then
+      raise exception 'Your agency takes care of this for you. You can only tick tasks off.' using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists tasks_client_tick_only on tasks;
+create trigger tasks_client_tick_only before update on tasks for each row execute function tasks_client_tick_only();
+
+-- ===== supabase/migrations/0013_advisor_fixes.sql =====
+set search_path = tca, extensions, public;
+-- Supabase advisor findings from end-to-end testing (16 Dec 2026).
+
+-- Security: the permission helpers only answer questions about the signed-in person, but nobody
+-- signed out needs to call them.
+do $$ declare f text; begin
+  foreach f in array array['is_agency_admin()','member_role(uuid)','can_read(uuid)','can_write(uuid)','can_delete(uuid)','can_approve(uuid)','client_edits(uuid)','can_request(uuid)'] loop
+    execute format('revoke execute on function tca.%s from public, anon', f);
+    execute format('grant execute on function tca.%s to authenticated, service_role', f);
+  end loop;
+end $$;
+
+-- Performance: work out the signed-in person once per query, not once per row.
+drop policy if exists admins_self on agency_admins;
+create policy admins_self on agency_admins for select to authenticated using (user_id = (select auth.uid()));
+drop policy if exists terms_read_own on terms_acceptances;
+create policy terms_read_own on terms_acceptances for select to authenticated using (user_id = (select auth.uid()) or (select is_agency_admin()));
+drop policy if exists change_requests_insert on change_requests;
+create policy change_requests_insert on change_requests for insert to authenticated
+  with check (can_request(workspace_id) and created_by = (select auth.uid()) and size = 'unsized' and status = 'open');
+
+-- Performance: an index for every link between tables (timelines and record panels look these up).
+create index if not exists activities_company_id_fk on activities (company_id);
+create index if not exists activities_contact_id_fk on activities (contact_id);
+create index if not exists activities_deal_id_fk on activities (deal_id);
+create index if not exists activities_order_id_fk on activities (order_id);
+create index if not exists approvals_contact_id_fk on approvals (contact_id);
+create index if not exists approvals_deal_id_fk on approvals (deal_id);
+create index if not exists approvals_decided_by_fk on approvals (decided_by);
+create index if not exists approvals_order_id_fk on approvals (order_id);
+create index if not exists change_requests_created_by_fk on change_requests (created_by);
+create index if not exists contacts_company_id_fk on contacts (company_id);
+create index if not exists contacts_owner_user_id_fk on contacts (owner_user_id);
+create index if not exists content_items_approval_id_fk on content_items (approval_id);
+create index if not exists data_requests_requested_by_fk on data_requests (requested_by);
+create index if not exists deals_company_id_fk on deals (company_id);
+create index if not exists deals_contact_id_fk on deals (contact_id);
+create index if not exists funnel_links_to_funnel_id_fk on funnel_links (to_funnel_id);
+create index if not exists funnel_links_workspace_id_fk on funnel_links (workspace_id);
+create index if not exists funnel_memberships_stage_id_fk on funnel_memberships (stage_id);
+create index if not exists funnel_stages_workspace_id_fk on funnel_stages (workspace_id);
+create index if not exists orders_company_id_fk on orders (company_id);
+create index if not exists orders_contact_id_fk on orders (contact_id);
+create index if not exists orders_deal_id_fk on orders (deal_id);
+create index if not exists payments_contact_id_fk on payments (contact_id);
+create index if not exists payments_deal_id_fk on payments (deal_id);
+create index if not exists payments_order_id_fk on payments (order_id);
+create index if not exists payments_quote_id_fk on payments (quote_id);
+create index if not exists quotes_contact_id_fk on quotes (contact_id);
+create index if not exists quotes_deal_id_fk on quotes (deal_id);
+create index if not exists stage_automations_stage_id_fk on stage_automations (stage_id);
+create index if not exists stage_automations_workspace_id_fk on stage_automations (workspace_id);
+create index if not exists tasks_assignee_user_id_fk on tasks (assignee_user_id);
+create index if not exists telegram_links_user_id_fk on telegram_links (user_id);
+create index if not exists telegram_links_workspace_id_fk on telegram_links (workspace_id);
+create index if not exists terms_acceptances_user_id_fk on terms_acceptances (user_id);
+create index if not exists terms_acceptances_workspace_id_fk on terms_acceptances (workspace_id);
+create index if not exists tickets_contact_id_fk on tickets (contact_id);
+create index if not exists tickets_order_id_fk on tickets (order_id);

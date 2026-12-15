@@ -158,6 +158,7 @@ const API_HEADERS = {
   "Cache-Control": "no-store",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
 };
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: API_HEADERS });

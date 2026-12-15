@@ -173,7 +173,7 @@
             h("span", { class: "muted", text: s.name }),
             h("span", { class: "track" }, h("span", { class: `bar s${Math.min(i, 2)}`, style: `width:${s.count ? Math.max(8, Math.round(Math.sqrt(s.count / topN) * 100)) : 0}%;animation-delay:${i * 0.1}s` })),
             h("b", { text: fmt(s.count) })))));
-      }) : [h("div", { class: "card" }, h("p", { text: "No funnels yet. Pankaj sets them up for your business." }))];
+      }) : [h("div", { class: "card" }, h("p", { text: "No funnels yet. Your agency sets them up for your business." }))];
       const apCard = h("div", { class: "card" }, h("h3", { style: "margin:0 0 12px", text: isAgency() ? "Waiting for the client's approval" : "Waiting for your approval" }),
         aps.length ? h("div", { style: "display:flex;flex-direction:column;gap:10px" }, aps.slice(0, 3).map((a) => {
           const c = h("div", { class: "item", style: "cursor:default" }, h("div", { class: "kind", text: a.kind }), h("div", { style: "margin-top:4px", text: a.title }),
@@ -377,7 +377,7 @@
       const details = h("textarea", { placeholder: "Details (optional)", "aria-label": "Details" });
       const form = h("form", { class: "card", onsubmit: async (e) => {
         e.preventDefault();
-        try { await wsApi("POST", "/requests", { title: title.value, details: details.value || undefined }); toast("Request sent to Pankaj"); go("requests"); } catch (err) { toast(err.message); }
+        try { await wsApi("POST", "/requests", { title: title.value, details: details.value || undefined }); toast("Request sent to your agency"); go("requests"); } catch (err) { toast(err.message); }
       } }, h("h3", { text: "New request" }), title, details, h("div", {}, h("button", { class: "btn primary", type: "submit" }, "Send request")));
       form.style.display = "flex"; form.style.flexDirection = "column"; form.style.gap = "10px";
       const size = { unsized: "Being sized", small: "Small · in your plan", medium: "Medium · in your plan", new_flow: "New flow · quoted" };
@@ -402,8 +402,8 @@
         } }, "Connect Telegram"), out),
         h("div", { class: "card", style: "max-width:560px;margin-top:16px" },
           h("h3", { text: "Download your data" }),
-          h("p", { class: "muted", text: "A spreadsheet (CSV) of each record type. Only the workspace owner can download." }),
-          h("div", { class: "row", style: "flex-wrap:wrap" }, ["contacts", "companies", "deals", "orders", "quotes", "payments", "tickets", "activities"].map((t) =>
+          h("p", { class: "muted", text: S.ws.my_role === "owner" ? "A spreadsheet (CSV) of each record type." : "A spreadsheet (CSV) of each record type. Only the workspace owner can download it." }),
+          S.ws.my_role !== "owner" ? null : h("div", { class: "row", style: "flex-wrap:wrap" }, ["contacts", "companies", "deals", "orders", "quotes", "payments", "tickets", "activities"].map((t) =>
             h("button", { class: "btn small", type: "button", onclick: () => download(t) }, t[0].toUpperCase() + t.slice(1))))),
         h("div", { class: "card", style: "max-width:560px;margin-top:16px" },
           h("h3", { text: "Agreements" }),
@@ -591,7 +591,7 @@
     try {
       const { items } = await api("GET", "/me/workspaces");
       S.wsList = items;
-      if (!items.length) { $("login").classList.remove("hidden"); $("loginMsg").textContent = "Your account isn't linked to a workspace yet. Ask Pankaj."; return; }
+      if (!items.length) { $("login").classList.remove("hidden"); $("loginMsg").textContent = "Your account isn't linked to a workspace yet. Ask your agency."; return; }
       const saved = localStorage.getItem("tca.ws");
       S.ws = items.find((w) => w.id === saved) || items[0];
       $("wsPick").replaceChildren(...items.map((w) => h("option", { value: w.id, selected: w.id === S.ws.id ? true : null, text: w.access === "agency" ? `${w.name} (managing)` : w.name })));

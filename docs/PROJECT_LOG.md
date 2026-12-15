@@ -2,6 +2,12 @@
 
 Decisions and progress, newest first.
 
+## 2026-12-16 — End-to-end test (not yet deployed)
+
+- Full test of database rules, API security, every screen (desktop + phone), and live staging read-only. Report: docs/E2E_TEST_2026-12-16.md.
+- Fixed 10 findings incl. 3 database-rule gaps (migrations 0011–0013), add-to-funnel, timeline labels, team-ready wording, phone tables.
+- Migrations 0011–0013 not yet applied to Supabase; code not yet deployed (waiting for approval).
+
 ## 2026-12-15 — Deployed to staging: done-for-you + agency access
 
 - Pankaj approved: deploy everything to staging to test the done-for-you model.

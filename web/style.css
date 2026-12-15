@@ -172,3 +172,4 @@ tr.click{cursor:pointer}tr.click:hover td{background:#F7F3FF}
 #collapse svg{transition:transform .8s var(--ease)}.gnav.mini #collapse svg{transform:rotate(180deg)}
 
 [hidden] { display: none !important; }
+@media (max-width:760px){.wrap table{min-width:600px}}
