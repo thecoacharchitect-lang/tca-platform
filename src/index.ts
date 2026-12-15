@@ -76,10 +76,12 @@ const defaultDeps: Deps = {
     return u?.id ? { id: u.id, email: u.email } : null;
   },
   async inviteUser(env, email) {
-    const res = await fetch(`${env.SUPABASE_URL.replace(/\/+$/, "")}/auth/v1/invite`, {
+    // Supabase takes the return address as ?redirect_to= on the link (it must be in Auth → Redirect URLs).
+    const back = env.APP_URL ? `?redirect_to=${encodeURIComponent(`${env.APP_URL.replace(/\/+$/, "")}/app`)}` : "";
+    const res = await fetch(`${env.SUPABASE_URL.replace(/\/+$/, "")}/auth/v1/invite${back}`, {
       method: "POST",
       headers: { apikey: env.SUPABASE_SERVICE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ email, data: {}, redirect_to: env.APP_URL ?? undefined }),
+      body: JSON.stringify({ email, data: {} }),
     });
     const u = (await res.json().catch(() => ({}))) as Row;
     if (!res.ok || !u?.id) throw new ValidationError([`could not invite ${email}: ${u?.msg ?? u?.error_description ?? res.status}`]);

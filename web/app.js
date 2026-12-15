@@ -77,7 +77,7 @@
     e.preventDefault();
     const email = $("email").value.trim();
     $("loginMsg").textContent = "Sending…";
-    const r = await fetch(`${S.cfg.supabaseUrl}/auth/v1/otp`, { method: "POST", headers: { apikey: S.cfg.anonKey, "Content-Type": "application/json" }, body: JSON.stringify({ email, create_user: false, options: { email_redirect_to: `${location.origin}/app` } }) });
+    const r = await fetch(`${S.cfg.supabaseUrl}/auth/v1/otp?redirect_to=${encodeURIComponent(`${location.origin}/app`)}`, { method: "POST", headers: { apikey: S.cfg.anonKey, "Content-Type": "application/json" }, body: JSON.stringify({ email, create_user: false }) });
     $("loginMsg").textContent = r.ok ? "Check your email for the sign-in link." : "That email isn't set up yet. Ask Pankaj for an invite.";
   });
   $("google").addEventListener("click", () => {
