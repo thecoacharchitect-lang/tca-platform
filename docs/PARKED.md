@@ -6,7 +6,7 @@ Setup (needs you, with step-by-step guidance at the time)
    - Decide: client users and Keystone share one sign-in list. Keep "Allow new users to sign up" OFF in Authentication → Sign In / Providers (clients are invited only) — check this doesn't affect Keystone.
 3. Create the client Telegram bot with BotFather.
 4. Paste docs/KEYSTONE_BRIEF.md into the Keystone chat.
-5. Make the Keystone repo private (it is public on GitHub today).
+5. Keystone repo visibility — DECIDED 15 Dec: Pankaj keeps it public.
 6. Approve before any deployment.
 
 Decisions
