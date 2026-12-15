@@ -24,3 +24,5 @@ Decisions
 
 
 Client items live outside the platform (client notes), handled one client at a time after the platform is live.
+
+21. Supabase legacy keys retire in early 2027: switch the platform from the legacy anon/service_role keys to the new publishable/secret keys before then (Claude, small change).
