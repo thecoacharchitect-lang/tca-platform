@@ -129,7 +129,7 @@ const retention = (name = "Retention"): FunnelDef => ({
 
 export const PACKS: Record<string, { name: string; funnels: FunnelDef[] }> = {
   travel: {
-    name: "Travel pack",
+    name: "Travel agency pack",
     funnels: [
       {
         key: "lead",
@@ -237,7 +237,7 @@ export const PACKS: Record<string, { name: string; funnels: FunnelDef[] }> = {
     ],
   },
   agency: {
-    name: "Agency pack (The Coach Architect's own workspace)",
+    name: "Agency / services pack",
     funnels: [
       {
         key: "lead",

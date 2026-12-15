@@ -9,7 +9,7 @@ const VIEWER = "dddddddd-0000-4000-8000-000000000004";
 
 beforeEach(async () => {
   w = world();
-  ws = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "mindhood", name: "Đe Pankaj Mindhood", plan: "internal", currency: "INR" }, pack: "coach" })).body.workspace.id;
+  ws = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "coachco", name: "Demo Coaching", plan: "internal", currency: "INR" }, pack: "coach" })).body.workspace.id;
   await asAdmin(w, "POST", `/admin/workspaces/${ws}/members`, { user_id: USER_ID, role: "owner" });
   await asAdmin(w, "POST", `/admin/workspaces/${ws}/members`, { user_id: VIEWER, role: "viewer" });
 });

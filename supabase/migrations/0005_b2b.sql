@@ -1,5 +1,5 @@
 set search_path = tca, extensions, public;
--- Sprint 8–9: B2B (Kemtech) support.
+-- Sprint 8–9: B2B (Demo Exports) support.
 -- Stage checklists: entering a stage can create tasks (meeting prep, export documents).
 alter table funnel_stages add column if not exists checklist jsonb not null default '[]'::jsonb;
 do $$ begin

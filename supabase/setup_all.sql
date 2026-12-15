@@ -444,7 +444,7 @@ grant execute on function can_approve(uuid) to authenticated;
 
 -- ===== supabase/migrations/0003_quotes_content_metrics.sql =====
 set search_path = tca, extensions, public;
--- The Coach Architect platform · Sprint 5 (Traveleo build): quotes, payments,
+-- The Coach Architect platform · Sprint 5 (Demo Travel build): quotes, payments,
 -- the content calendar and daily ad metrics.
 
 create table if not exists quotes (
@@ -578,7 +578,7 @@ create index if not exists contacts_search on contacts using gin (search_text gi
 
 -- ===== supabase/migrations/0005_b2b.sql =====
 set search_path = tca, extensions, public;
--- Sprint 8–9: B2B (Kemtech) support.
+-- Sprint 8–9: B2B (Demo Exports) support.
 -- Stage checklists: entering a stage can create tasks (meeting prep, export documents).
 alter table funnel_stages add column if not exists checklist jsonb not null default '[]'::jsonb;
 do $$ begin

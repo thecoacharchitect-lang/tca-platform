@@ -16,7 +16,7 @@ const asKeystone = (m: string, p: string, b: unknown, secret?: string, ts?: stri
 beforeEach(async () => {
   w = world();
   db = w.db;
-  const r = await asAdmin("POST", "/admin/workspaces", { slug: "traveleo", name: "Traveleo FZ LLC", plan: "scale", currency: "aed", timezone: "Asia/Dubai" });
+  const r = await asAdmin("POST", "/admin/workspaces", { slug: "travelco", name: "Demo Travel Co", plan: "scale", currency: "aed", timezone: "Asia/Dubai" });
   expect(r.status).toBe(201);
   ws = r.body.workspace.id;
 });
@@ -81,8 +81,8 @@ describe("validation", () => {
   });
 
   it("does not allow links to another workspace's records", async () => {
-    const other = await asAdmin("POST", "/admin/workspaces", { slug: "kemtech", name: "Kemtech Impex" });
-    const c = await asAdmin("POST", `/admin/workspaces/${other.body.workspace.id}/contacts`, { full_name: "Ashish" });
+    const other = await asAdmin("POST", "/admin/workspaces", { slug: "exportco", name: "Demo Exports" });
+    const c = await asAdmin("POST", `/admin/workspaces/${other.body.workspace.id}/contacts`, { full_name: "Arun" });
     const r = await asUser("POST", `/api/w/${ws}/deals`, { title: "Leak", contact_id: c.body.item.id });
     expect(r.status).toBe(400);
   });

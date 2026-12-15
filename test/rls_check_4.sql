@@ -7,7 +7,7 @@ drop database if exists s6; create database s6;
 \i supabase/migrations/0003_quotes_content_metrics.sql
 \i supabase/migrations/0004_security.sql
 \i supabase/migrations/0004_security.sql
-insert into workspaces (id, slug, name) values ('11111111-1111-4111-8111-111111111111','traveleo','T');
+insert into workspaces (id, slug, name) values ('11111111-1111-4111-8111-111111111111','travelco','T');
 insert into auth.users (id) values ('aaaaaaaa-0000-4000-8000-000000000001') on conflict do nothing;
 insert into workspace_members (workspace_id,user_id,role) values ('11111111-1111-4111-8111-111111111111','aaaaaaaa-0000-4000-8000-000000000001','owner');
 insert into contacts (workspace_id, full_name, email) values ('11111111-1111-4111-8111-111111111111','Rohit Kulkarni','R@x.com');

@@ -10,14 +10,14 @@ const w = world();
 const PORT = Number(process.env.PORT ?? 8788);
 
 async function seed() {
-  const ws = (await asAdmin(w, "POST", "/admin/workspaces", { slug: "traveleo", name: "Traveleo FZ LLC", plan: "scale", currency: "AED", timezone: "Asia/Dubai" })).body.workspace.id;
-  const mh = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "mindhood", name: "Đe Pankaj Mindhood", plan: "internal", currency: "INR" }, pack: "coach" })).body.workspace.id;
+  const ws = (await asAdmin(w, "POST", "/admin/workspaces", { slug: "travelco", name: "Demo Travel Co", plan: "scale", currency: "AED", timezone: "Asia/Dubai" })).body.workspace.id;
+  const mh = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "coachco", name: "Demo Coaching", plan: "internal", currency: "INR" }, pack: "coach" })).body.workspace.id;
   await asAdmin(w, "POST", `/admin/workspaces/${mh}/members`, { user_id: USER_ID, role: "owner" });
   await asAdmin(w, "POST", `/admin/workspaces/${mh}/import/contacts`, { funnel: "lead", tag: "workshop-dec", csv: "Name,Mobile,Email\nPriya Deshmukh,9822011111,priya@example.com\nAmit Joshi,9822022222,\nSneha Kale,9822033333,sneha@example.com\nRahul Pawar,9822044444," });
   const tca = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "coach-architect", name: "The Coach Architect", plan: "internal", currency: "INR" }, pack: "agency" })).body.workspace.id;
   await asAdmin(w, "POST", `/admin/workspaces/${tca}/members`, { user_id: USER_ID, role: "owner" });
-  await asAdmin(w, "POST", `/admin/workspaces/${tca}/import/contacts`, { funnel: "lead", csv: "Name,Email,Company\nAshish Gandhi,ashish@example.com,Kemtech Impex\nSanchit Bhadage,sanchit@example.com,Traveleo FZ LLC" });
-  const kem = (await asAdmin(w, "POST", "/admin/workspaces", { slug: "kemtech", name: "Kemtech Impex", plan: "scale" })).body.workspace.id;
+  await asAdmin(w, "POST", `/admin/workspaces/${tca}/import/contacts`, { funnel: "lead", csv: "Name,Email,Company\nArun Mehra,arun@example.com,Demo Exports\nSam Rao,sam@example.com,Demo Travel Co" });
+  const kem = (await asAdmin(w, "POST", "/admin/workspaces", { slug: "exportco", name: "Demo Exports", plan: "scale" })).body.workspace.id;
   await asAdmin(w, "POST", `/admin/workspaces/${ws}/funnels/install`, { pack: "travel" });
   await asAdmin(w, "POST", `/admin/workspaces/${ws}/members`, { user_id: USER_ID, role: "owner", telegram_chat_id: "555" });
   const people: [string, string, string, string[]][] = [
@@ -44,7 +44,7 @@ async function seed() {
   const q = (await asKeystone(w, "POST", `/keystone/w/${ws}/quotes`, { title: "Mehta family · Dubai 5N", deal_id: deal?.id, contact_id: ids[3], currency: "AED", total: 7850, status: "sent", valid_until: "2026-12-31", document_url: "https://example.com/quote.pdf", payment_link_url: "https://example.com/pay" })).body.item;
   await asKeystone(w, "POST", `/keystone/w/${ws}/quotes`, { title: "Rohit · Bali 6N/7N", contact_id: ids[0], currency: "AED", total: 6598, status: "draft" });
   await asKeystone(w, "POST", `/keystone/w/${ws}/payments`, { amount: 2000, currency: "AED", status: "paid", provider: "razorpay", provider_ref: "pay_demo_1", quote_id: q.id, contact_id: ids[3] });
-  const appr = (await asKeystone(w, "POST", `/keystone/w/${ws}/approvals`, { kind: "Instagram post", title: "Desert safari reel", callback_path: "traveleo/post-decision" })).body.approval;
+  const appr = (await asKeystone(w, "POST", `/keystone/w/${ws}/approvals`, { kind: "Instagram post", title: "Desert safari reel", callback_path: "travelco/post-decision" })).body.approval;
   await asKeystone(w, "POST", `/keystone/w/${ws}/content`, { channel: "instagram", title: "Desert safari reel", caption: "Sunset dunes, BBQ dinner, from AED 199.", scheduled_for: new Date(Date.now() + 2 * 864e5).toISOString(), status: "pending_approval", approval_id: appr.id });
   await asKeystone(w, "POST", `/keystone/w/${ws}/content`, { channel: "facebook", title: "Europe early-bird", caption: "Book by 31 Dec, save 12%.", scheduled_for: new Date(Date.now() + 4 * 864e5).toISOString(), status: "approved" });
   for (let i = 1; i <= 14; i++) {

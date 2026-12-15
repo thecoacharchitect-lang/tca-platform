@@ -10,7 +10,7 @@ let ws: string;
 
 async function setup(pack = "travel") {
   w = world();
-  const r = await asAdmin(w, "POST", "/admin/workspaces", { slug: "traveleo", name: "Traveleo FZ LLC", plan: "scale", currency: "AED" });
+  const r = await asAdmin(w, "POST", "/admin/workspaces", { slug: "travelco", name: "Demo Travel Co", plan: "scale", currency: "AED" });
   ws = r.body.workspace.id;
   const inst = await asAdmin(w, "POST", `/admin/workspaces/${ws}/funnels/install`, { pack });
   expect(inst.status).toBe(201);
@@ -35,7 +35,7 @@ describe("Sprint 2 · funnel templates", () => {
     const ov = await asUser(w, "GET", `/api/w/${ws}/funnels`);
     expect(ov.body.items.map((f: any) => f.key)).toEqual(["lead", "nurture", "sales", "delivery", "booking_fulfilment", "retention"]);
     const paths = w.db.tables.get("stage_automations")!.map((a) => a.keystone_path);
-    expect(paths).toContain("traveleo/lead-welcome");
+    expect(paths).toContain("travelco/lead-welcome");
     expect(paths.every((p) => !p.includes("{ws}"))).toBe(true);
     const again = await asAdmin(w, "POST", `/admin/workspaces/${ws}/funnels/install`, { pack: "travel" });
     expect(again.body.created).toEqual([]);
@@ -58,7 +58,7 @@ describe("Sprint 2 · moving through funnels", () => {
     const r2 = await enter("lead", c.id);
     expect(r1.status).toBe(201);
     expect(r2.body.membership.id).toBe(r1.body.membership.id);
-    expect(w.sent.map((s) => s.path)).toEqual(["traveleo/lead-welcome"]);
+    expect(w.sent.map((s) => s.path)).toEqual(["travelco/lead-welcome"]);
     expect(w.sent[0].payload).toMatchObject({ funnel: "lead", stage: "captured", event: "enter", record_type: "contact", record: { id: c.id } });
     const tl = await asUser(w, "GET", `/api/w/${ws}/contacts/${c.id}/timeline`);
     expect(tl.body.items.map((a: any) => a.kind)).toContain("funnel.entered");
@@ -76,7 +76,7 @@ describe("Sprint 2 · moving through funnels", () => {
     expect(await svc(1).fireWait(m.id, w.timers[0].stage)).toBe(false); // too early
     expect(await svc(49).fireWait(m.id, w.timers[0].stage)).toBe(true);
     expect(await svc(50).fireWait(m.id, w.timers[0].stage)).toBe(false); // only once
-    expect(w.sent.filter((s) => s.path === "traveleo/ai-call-followup")).toHaveLength(1);
+    expect(w.sent.filter((s) => s.path === "travelco/ai-call-followup")).toHaveLength(1);
   });
 
   it("ignores a wait timer if the record already moved on", async () => {
@@ -98,14 +98,14 @@ describe("Sprint 2 · moving through funnels", () => {
     const deal = w.db.tables.get("deals")![0];
     expect(deal.contact_id).toBe(c.id);
     expect(deal.stage).toBe("enquiry"); // synced from the funnel
-    expect(w.sent.map((s) => s.path)).toContain("traveleo/itinerary-draft");
+    expect(w.sent.map((s) => s.path)).toContain("travelco/itinerary-draft");
 
     const sales = active("sales")[0];
     const won = await asUser(w, "POST", `/api/w/${ws}/memberships/${sales.id}/exit`, { event: "won" });
     expect(won.body.started).toHaveLength(2);
     expect(w.db.tables.get("orders")!).toHaveLength(1);
     expect(active("delivery")[0].record_id).toBe(active("booking_fulfilment")[0].record_id);
-    expect(w.sent.map((s) => s.path)).toContain("traveleo/receipt-invoice");
+    expect(w.sent.map((s) => s.path)).toContain("travelco/receipt-invoice");
   });
 
   it("sends Lost deals back to Nurture on the contact, and blocks endless loops", async () => {
@@ -181,7 +181,7 @@ describe("Sprint 3 · approvals", () => {
 
   it("Keystone asks, the owner gets Telegram buttons, the dashboard decision goes back to Keystone once", async () => {
     const c = await contact();
-    const a = await asKeystone(w, "POST", `/keystone/w/${ws}/approvals`, { kind: "quote", title: "Mehta family, Dubai 5N, AED 7,850", contact_id: c.id, callback_path: "traveleo/quote-decision", preview_url: "https://example.com/q.pdf" });
+    const a = await asKeystone(w, "POST", `/keystone/w/${ws}/approvals`, { kind: "quote", title: "Mehta family, Dubai 5N, AED 7,850", contact_id: c.id, callback_path: "travelco/quote-decision", preview_url: "https://example.com/q.pdf" });
     expect(a.status).toBe(201);
     expect(w.telegram[0]).toMatchObject({ chat: "555" });
     expect(w.telegram[0].buttons[0][0]).toEqual({ text: "Approve", data: `ap:${a.body.approval.id}:a` });
@@ -192,7 +192,7 @@ describe("Sprint 3 · approvals", () => {
 
     const d = await asUser(w, "POST", `/api/w/${ws}/approvals/${a.body.approval.id}/decide`, { decision: "approved" });
     expect(d.body.approval).toMatchObject({ status: "approved", decided_by: USER_ID, decided_via: "dashboard" });
-    expect(w.sent.at(-1)).toMatchObject({ path: "traveleo/quote-decision", payload: { decision: "approved" } });
+    expect(w.sent.at(-1)).toMatchObject({ path: "travelco/quote-decision", payload: { decision: "approved" } });
     const twice = await asUser(w, "POST", `/api/w/${ws}/approvals/${a.body.approval.id}/decide`, { decision: "rejected" });
     expect(twice.status).toBe(400);
     const tl = await asUser(w, "GET", `/api/w/${ws}/contacts/${c.id}/timeline`);
@@ -224,13 +224,13 @@ describe("Sprint 3 · Telegram bot", () => {
     expect(r.body.url).toBe(`https://t.me/TCA_client_bot?start=${r.body.code}`);
     await tg({ message: { chat: { id: 777 }, text: `/start ${r.body.code}` } });
     expect(w.db.tables.get("workspace_members")!.find((m) => m.user_id === USER_ID)!.telegram_chat_id).toBe("777");
-    expect(w.telegram.at(-1)!.text).toMatch(/Connected to <b>Traveleo FZ LLC<\/b>/);
+    expect(w.telegram.at(-1)!.text).toMatch(/Connected to <b>Demo Travel Co<\/b>/);
     await tg({ message: { chat: { id: 888 }, text: `/start ${r.body.code}` } }); // used codes stop working
     expect(w.telegram.at(-1)!.text).toMatch(/expired/);
   });
 
   it("decides with one tap, and a reply becomes the change note", async () => {
-    const a = (await asKeystone(w, "POST", `/keystone/w/${ws}/approvals`, { kind: "post", title: "Bali <b>carousel</b>", callback_path: "traveleo/post-decision" })).body.approval;
+    const a = (await asKeystone(w, "POST", `/keystone/w/${ws}/approvals`, { kind: "post", title: "Bali <b>carousel</b>", callback_path: "travelco/post-decision" })).body.approval;
     expect(w.telegram[0].text).toContain("Bali &lt;b&gt;carousel&lt;/b&gt;"); // escaped
     await tg({ callback_query: { id: "q1", data: `ap:${a.id}:c`, message: { chat: { id: 555 }, message_id: 1 } } });
     expect(w.answers.at(-1)).toBe("Changes requested");
@@ -282,11 +282,11 @@ describe("Sprint 4 · agency console", () => {
     const d = w.db.tables.get("dispatches")![0];
     Object.assign(d, { status: "failed" });
     const o = await asAdmin(w, "GET", "/admin/overview");
-    expect(o.body.items[0]).toMatchObject({ name: "Traveleo FZ LLC", contacts: 1, in_funnels: 1, failed_dispatches: 1, runs_this_month: 1, fair_use: 30000, health: "watch" });
+    expect(o.body.items[0]).toMatchObject({ name: "Demo Travel Co", contacts: 1, in_funnels: 1, failed_dispatches: 1, runs_this_month: 1, fair_use: 30000, health: "watch" });
   });
 
   it("invites people by email into a workspace", async () => {
-    const r = await asAdmin(w, "POST", `/admin/workspaces/${ws}/invite`, { email: "sanchit@example.com", role: "approver" });
+    const r = await asAdmin(w, "POST", `/admin/workspaces/${ws}/invite`, { email: "sam@example.com", role: "approver" });
     expect(r.status).toBe(201);
     expect(r.body.member).toMatchObject({ role: "approver", user_id: "bbbbbbbb-0000-4000-8000-000000000009" });
     expect((await asAdmin(w, "POST", `/admin/workspaces/${ws}/invite`, { email: "not-an-email", role: "approver" })).status).toBe(400);

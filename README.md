@@ -12,11 +12,11 @@ Stack, same as Keystone: a Cloudflare Worker (TypeScript), Supabase (Postgres, M
 | 2 · Funnel engine | Funnels and stages per record type; on-enter / while-waiting / on-exit Keystone automations; exit events that start other funnels (chain, branch, loop, parallel) with a loop guard; exact-time wait timers; Keystone calls kept, signed, retried and never doubled; travel and coach packs |
 | 3 · Client dashboard + Telegram bot | `/app` in the locked theme: journey, contacts with timeline and notes, pipeline boards with drag-and-drop and outcomes, approvals, change requests, Telegram linking. Bot: one-tap approvals, change notes by reply, Keystone alerts, 19:00 IST daily summary |
 | 4 · Agency console | `/console`: every workspace with health, fair-use meter, failed Keystone calls with Send again, change requests to size and close, new workspaces, invites, pack install, custom funnels |
-| 5 · Traveleo | Quotes, payments, content calendar, ad metrics, reports, lead intake, one-call onboarding |
+| 5 · Quotes, payments, content, reports | Quotes, payments, content calendar, ad metrics, reports, lead intake, one-call onboarding |
 | 6 · Fine-tuning + digital security | Audit log, rate limits, 32-char admin token, server search, counts, member emails, CSV export, workspace closing + 30-day deletion, phone layout, docs/SECURITY.md |
-| 7 · Mindhood | CSV contact import (dedupe, batches, optional funnel), coach pack no-show path, agency pack for The Coach Architect's own workspace |
-| 8 · Kemtech prospecting | `/prospects` (company + people), company matching, stage checklists → tasks, Companies and Tasks tabs |
-| 9 · Kemtech sales + operations | B2B sales, order fulfilment with export documents, account care, orders move to Paid when paid, unpaid invoices report |
+| 7 · Contact import + packs | CSV contact import (dedupe, batches, optional funnel), coach pack no-show path, agency/services pack |
+| 8 · B2B prospecting | `/prospects` (company + people), company matching, stage checklists → tasks, Companies and Tasks tabs |
+| 9 · B2B sales + operations | B2B sales, order fulfilment with export documents, account care, orders move to Paid when paid, unpaid invoices report |
 | 10 · Legal security | Draft agreement, privacy policy, DPA, terms of use at `/legal/…`; terms acceptance gate and records; person data download and erasure; retention clean-up |
 
 ## How funnels work

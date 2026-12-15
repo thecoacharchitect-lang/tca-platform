@@ -7,7 +7,7 @@ let ws: string;
 
 beforeEach(async () => {
   w = world();
-  ws = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "kemtech", name: "Kemtech Impex", plan: "scale", currency: "INR" }, pack: "trading" })).body.workspace.id;
+  ws = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "exportco", name: "Demo Exports", plan: "scale", currency: "INR" }, pack: "trading" })).body.workspace.id;
   await asAdmin(w, "POST", `/admin/workspaces/${ws}/members`, { user_id: USER_ID, role: "owner" });
 });
 
@@ -73,7 +73,7 @@ describe("Sprint 9 · order operations", () => {
     const rest = await asKeystone(w, "POST", `/keystone/w/${ws}/payments`, { amount: 600, currency: "USD", status: "paid", order_id: order.id, provider: "bank", provider_ref: "UTR2" });
     expect(rest.body.moved).toBeTruthy();
     expect(stageKey(active(order.id))).toBe("paid");
-    expect(w.sent.some((s: any) => s.path === "kemtech/payment-receipt")).toBe(true);
+    expect(w.sent.some((s: any) => s.path === "exportco/payment-receipt")).toBe(true);
 
     const again = await asKeystone(w, "POST", `/keystone/w/${ws}/payments`, { amount: 600, currency: "USD", status: "paid", order_id: order.id, provider: "bank", provider_ref: "UTR2" });
     expect(again.body.duplicate).toBe(true);

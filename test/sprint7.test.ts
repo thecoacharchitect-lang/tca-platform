@@ -9,7 +9,7 @@ const VIEWER = "dddddddd-0000-4000-8000-000000000004";
 
 beforeEach(async () => {
   w = world();
-  ws = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "mindhood", name: "Đe Pankaj Mindhood", plan: "internal", currency: "INR" }, pack: "coach" })).body.workspace.id;
+  ws = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "coachco", name: "Demo Coaching", plan: "internal", currency: "INR" }, pack: "coach" })).body.workspace.id;
   await asAdmin(w, "POST", `/admin/workspaces/${ws}/members`, { user_id: USER_ID, role: "owner" });
   await asAdmin(w, "POST", `/admin/workspaces/${ws}/members`, { user_id: VIEWER, role: "viewer" });
 });
@@ -67,7 +67,7 @@ describe("Sprint 7 · contact import", () => {
   });
 });
 
-describe("Sprint 7 · Mindhood and client zero", () => {
+describe("Sprint 7 · Demo Coaching and client zero", () => {
   it("coach pack: a workshop no-show goes to nurture", async () => {
     const lead = (await asKeystone(w, "POST", `/keystone/w/${ws}/leads`, { full_name: "Rohit", phone: "9876543210", source: "meta_ads" })).body;
     expect(lead.membership).toBeTruthy();
@@ -80,7 +80,7 @@ describe("Sprint 7 · Mindhood and client zero", () => {
     expect(PACKS.agency.funnels.map((f) => f.key)).toEqual(["lead", "nurture", "sales", "delivery", "retention"]);
     const tca = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "coach-architect", name: "The Coach Architect", plan: "internal", currency: "INR" }, pack: "agency" })).body.workspace.id;
     await asAdmin(w, "POST", `/admin/workspaces/${tca}/members`, { user_id: USER_ID, role: "owner" });
-    const p = (await asKeystone(w, "POST", `/keystone/w/${tca}/leads`, { full_name: "Ashish Gandhi", email: "ashish@example.com" })).body;
+    const p = (await asKeystone(w, "POST", `/keystone/w/${tca}/leads`, { full_name: "Arun Mehra", email: "arun@example.com" })).body;
     await asUser(w, "POST", `/api/w/${tca}/memberships/${p.membership.id}/exit`, { event: "qualified" });
     const deals = w.db.tables.get("deals")!.filter((d) => d.workspace_id === tca);
     expect(deals).toHaveLength(1);

@@ -8,7 +8,7 @@ let ws: string;
 
 beforeEach(async () => {
   w = world();
-  ws = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "kemtech", name: "Kemtech Impex", plan: "scale", currency: "INR" }, pack: "trading" })).body.workspace.id;
+  ws = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "exportco", name: "Demo Exports", plan: "scale", currency: "INR" }, pack: "trading" })).body.workspace.id;
   await asAdmin(w, "POST", `/admin/workspaces/${ws}/members`, { user_id: USER_ID, role: "owner" });
 });
 
@@ -41,7 +41,7 @@ describe("Sprint 8 · prospects", () => {
     const byName = await asKeystone(w, "POST", `/keystone/w/${ws}/prospects`, { company: { name: " gulf polymers llc " }, funnel: "" });
     expect(byName.body.company.id).toBe(first.id);
     expect(w.db.tables.get("companies")!).toHaveLength(1);
-    expect(companyDomain("HTTPS://www.Kemtech.in/x?y")).toBe("kemtech.in");
+    expect(companyDomain("HTTPS://www.Example-Exports.com/x?y")).toBe("example-exports.com");
   });
 
   it("is not for client users", async () => {

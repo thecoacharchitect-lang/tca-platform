@@ -9,7 +9,7 @@ const VIEWER = "dddddddd-0000-4000-8000-000000000004";
 
 beforeEach(async () => {
   w = world();
-  ws = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "traveleo", name: "Traveleo FZ LLC", plan: "scale", currency: "AED" }, pack: "travel" })).body.workspace.id;
+  ws = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "travelco", name: "Demo Travel Co", plan: "scale", currency: "AED" }, pack: "travel" })).body.workspace.id;
   await asAdmin(w, "POST", `/admin/workspaces/${ws}/members`, { user_id: USER_ID, role: "owner" });
   await asAdmin(w, "POST", `/admin/workspaces/${ws}/members`, { user_id: VIEWER, role: "viewer" });
 });
@@ -68,7 +68,7 @@ describe("Sprint 6 · export", () => {
     const r = await call(w, "GET", `/api/w/${ws}/export/contacts`, undefined, { Authorization: `Bearer ${jwt()}` });
     expect(r.status).toBe(200);
     expect(r.headers.get("Content-Type")).toContain("text/csv");
-    expect(r.headers.get("Content-Disposition")).toMatch(/traveleo-contacts-\d{4}-\d{2}-\d{2}\.csv/);
+    expect(r.headers.get("Content-Disposition")).toMatch(/travelco-contacts-\d{4}-\d{2}-\d{2}\.csv/);
     expect(r.body).toContain(`"'=HYPERLINK(""http://evil"")"`);
     expect(r.body).not.toContain("search_text");
     expect((await asUser(w, "GET", `/api/w/${ws}/export/contacts`, undefined, VIEWER)).status).toBe(403);
@@ -94,9 +94,9 @@ describe("Sprint 6 · closing a workspace", () => {
     expect((await asUser(w, "GET", `/api/w/${ws}/export/contacts`)).status).toBe(200);
 
     expect(await purgeClosed(w.db, new Date())).toEqual([]); // not yet
-    expect(await purgeClosed(w.db, new Date(Date.now() + 31 * 864e5))).toEqual(["traveleo"]);
+    expect(await purgeClosed(w.db, new Date(Date.now() + 31 * 864e5))).toEqual(["travelco"]);
     expect(w.db.tables.get("workspaces")!.some((x) => x.id === ws)).toBe(false);
-    expect(w.db.tables.get("audit_log")!.some((e) => e.action === "workspace.deleted" && e.target === "traveleo")).toBe(true);
+    expect(w.db.tables.get("audit_log")!.some((e) => e.action === "workspace.deleted" && e.target === "travelco")).toBe(true);
 
     expect((await asAdmin(w, "PATCH", `/admin/workspaces/${ws}`, { status: "gone" })).status).toBe(404);
   });

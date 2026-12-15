@@ -260,7 +260,7 @@ export class Crm {
 const singular = (name: string) => name.replace(/ies$/, "y").replace(/s$/, "");
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** "https://www.kemtech.in/about" → "kemtech.in" */
+/** "https://www.example-exports.com/about" → "example-exports.com" */
 export function companyDomain(website?: string | null): string | null {
   if (!website) return null;
   const m = String(website).trim().toLowerCase().match(/^(?:https?:\/\/)?(?:www\.)?([^/?#\s]+)/);

@@ -106,7 +106,7 @@
     async new(el) {
       $("title").textContent = "New workspace";
       const f = {
-        name: h("input", { required: true }), slug: h("input", { required: true, pattern: "[a-z0-9][a-z0-9-]{1,40}", placeholder: "e.g. traveleo" }),
+        name: h("input", { required: true }), slug: h("input", { required: true, pattern: "[a-z0-9][a-z0-9-]{1,40}", placeholder: "e.g. travelco" }),
         plan: h("select", {}, ["starter", "growth", "scale", "internal"].map((p) => h("option", { value: p, text: p }))),
         currency: h("input", { value: "INR", maxlength: "3" }), timezone: h("input", { value: "Asia/Kolkata" }),
       };

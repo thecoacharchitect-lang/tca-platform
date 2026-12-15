@@ -9,7 +9,7 @@ drop database if exists s8; create database s8;
 \i supabase/migrations/0005_b2b.sql
 \i supabase/migrations/0005_b2b.sql
 insert into auth.users (id) values ('aaaaaaaa-0000-4000-8000-000000000001');
-insert into workspaces (id, slug, name) values ('22222222-2222-4222-8222-222222222222','kemtech','Kemtech');
+insert into workspaces (id, slug, name) values ('22222222-2222-4222-8222-222222222222','exportco','Demo Exports');
 insert into workspace_members (workspace_id,user_id,role) values ('22222222-2222-4222-8222-222222222222','aaaaaaaa-0000-4000-8000-000000000001','owner');
 insert into companies (workspace_id, name, website) values ('22222222-2222-4222-8222-222222222222','Gulf Polymers','https://www.GulfPolymers.ae/about?x=1');
 select 'domain=' || domain from companies;

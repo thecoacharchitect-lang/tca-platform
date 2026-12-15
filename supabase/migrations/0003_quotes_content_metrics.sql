@@ -1,5 +1,5 @@
 set search_path = tca, extensions, public;
--- The Coach Architect platform · Sprint 5 (Traveleo build): quotes, payments,
+-- The Coach Architect platform · Sprint 5 (Demo Travel build): quotes, payments,
 -- the content calendar and daily ad metrics.
 
 create table if not exists quotes (

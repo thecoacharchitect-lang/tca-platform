@@ -10,7 +10,7 @@ drop database if exists s10; create database s10;
 \i supabase/migrations/0006_legal.sql
 \i supabase/migrations/0006_legal.sql
 insert into auth.users (id) values ('aaaaaaaa-0000-4000-8000-000000000001'),('aaaaaaaa-0000-4000-8000-000000000002');
-insert into workspaces (id, slug, name) values ('44444444-4444-4444-8444-444444444444','mindhood','M');
+insert into workspaces (id, slug, name) values ('44444444-4444-4444-8444-444444444444','coachco','M');
 insert into workspace_members (workspace_id,user_id,role) values ('44444444-4444-4444-8444-444444444444','aaaaaaaa-0000-4000-8000-000000000001','owner'),('44444444-4444-4444-8444-444444444444','aaaaaaaa-0000-4000-8000-000000000002','viewer');
 insert into terms_acceptances (workspace_id,user_id,document,version) values (null,'aaaaaaaa-0000-4000-8000-000000000001','terms','2026-12-15-draft'),(null,'aaaaaaaa-0000-4000-8000-000000000002','terms','2026-12-15-draft');
 insert into terms_acceptances (workspace_id,user_id,document,version) values (null,'aaaaaaaa-0000-4000-8000-000000000001','terms','2026-12-15-draft');

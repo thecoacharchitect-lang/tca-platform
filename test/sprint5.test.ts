@@ -7,9 +7,9 @@ let ws: string;
 beforeEach(async () => {
   w = world();
   const r = await asAdmin(w, "POST", "/admin/onboard", {
-    workspace: { slug: "traveleo", name: "Traveleo FZ LLC", plan: "scale", currency: "AED", timezone: "Asia/Dubai" },
+    workspace: { slug: "travelco", name: "Demo Travel Co", plan: "scale", currency: "AED", timezone: "Asia/Dubai" },
     pack: "travel",
-    invites: [{ email: "sanchit@example.com", role: "owner" }],
+    invites: [{ email: "sam@example.com", role: "owner" }],
   });
   expect(r.status).toBe(201);
   expect(r.body.funnels.created).toHaveLength(6);
@@ -20,9 +20,9 @@ beforeEach(async () => {
 
 describe("Sprint 5 · onboarding", () => {
   it("checks the whole spec before creating anything", async () => {
-    const bad = await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "kemtech", name: "Kemtech" }, pack: "nope" });
+    const bad = await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "exportco", name: "Demo Exports" }, pack: "nope" });
     expect(bad.status).toBe(400);
-    expect(w.db.tables.get("workspaces")!.some((x) => x.slug === "kemtech")).toBe(false);
+    expect(w.db.tables.get("workspaces")!.some((x) => x.slug === "exportco")).toBe(false);
   });
 });
 
@@ -31,7 +31,7 @@ describe("Sprint 5 · lead intake", () => {
     const r1 = await asKeystone(w, "POST", `/keystone/w/${ws}/leads`, { full_name: "Rohit", phone: "0501112222", source: "meta_lead", tags: ["bali"] });
     expect(r1.status).toBe(201);
     expect(r1.body.membership).toMatchObject({ status: "active" });
-    expect(w.sent.map((s) => s.path)).toEqual(["traveleo/lead-welcome"]);
+    expect(w.sent.map((s) => s.path)).toEqual(["travelco/lead-welcome"]);
     const r2 = await asKeystone(w, "POST", `/keystone/w/${ws}/leads`, { full_name: "Rohit K", phone: "+971501112222", source: "website" });
     expect(r2.status).toBe(200);
     expect(r2.body.merged).toBe(true);
@@ -82,7 +82,7 @@ describe("Sprint 5 · quotes and payments", () => {
 
 describe("Sprint 5 · content calendar", () => {
   it("content waiting on an approval follows the decision", async () => {
-    const a = (await asKeystone(w, "POST", `/keystone/w/${ws}/approvals`, { kind: "Instagram post", title: "Bali carousel", callback_path: "traveleo/post-decision" })).body.approval;
+    const a = (await asKeystone(w, "POST", `/keystone/w/${ws}/approvals`, { kind: "Instagram post", title: "Bali carousel", callback_path: "travelco/post-decision" })).body.approval;
     const c = await asKeystone(w, "POST", `/keystone/w/${ws}/content`, {
       channel: "instagram", title: "Bali carousel", caption: "6N/7N from AED 3,299", media_urls: ["https://cdn.example/1.jpg"], scheduled_for: "2026-12-20T14:00:00Z", status: "pending_approval", approval_id: a.id,
     });

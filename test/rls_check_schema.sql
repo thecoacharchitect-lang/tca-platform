@@ -25,7 +25,7 @@ select 'platform tables in tca=' || count(*) from information_schema.tables wher
 select 'platform tables leaked into public=' || count(*) from information_schema.tables where table_schema = 'public' and table_name in ('deals','funnels','approvals','audit_log','terms_acceptances');
 -- access rules still work with the platform's schema
 insert into auth.users (id) values ('aaaaaaaa-0000-4000-8000-000000000001'),('aaaaaaaa-0000-4000-8000-000000000002');
-insert into tca.workspaces (id, slug, name) values ('55555555-5555-4555-8555-555555555555','traveleo','T'),('66666666-6666-4666-8666-666666666666','kemtech','K');
+insert into tca.workspaces (id, slug, name) values ('55555555-5555-4555-8555-555555555555','travelco','T'),('66666666-6666-4666-8666-666666666666','exportco','K');
 insert into tca.workspace_members (workspace_id,user_id,role) values ('55555555-5555-4555-8555-555555555555','aaaaaaaa-0000-4000-8000-000000000001','owner'),('66666666-6666-4666-8666-666666666666','aaaaaaaa-0000-4000-8000-000000000002','owner');
 insert into tca.contacts (workspace_id, full_name, email) values ('55555555-5555-4555-8555-555555555555','Rohit','r@x.com'),('66666666-6666-4666-8666-666666666666','Omar','o@x.com');
 set role authenticated; set search_path = public; select set_config('request.uid','aaaaaaaa-0000-4000-8000-000000000001',false);

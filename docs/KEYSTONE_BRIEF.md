@@ -1,7 +1,7 @@
 # Brief for the Keystone developer — connecting Keystone to The Coach Architect platform
 
 **From:** The Coach Architect platform (separate Cloudflare Worker, repo `thecoacharchitect-lang/tca-platform`)
-**Date:** 15 Dec 2026 · **First client live:** Traveleo, 19 Jan 2027 (target for Keystone's part: ~24 Dec)
+**Date:** 15 Dec 2026 · **Scope now:** the generic Keystone ↔ platform connection only (target ~17 Dec)
 
 The platform holds each client's CRM, funnels, approvals and Telegram bot, and decides *when* something should happen. Keystone *does* it (messages, calls, AI, app connections). The two talk over signed HTTPS calls in both directions.
 
@@ -59,19 +59,13 @@ The platform calls this when a record enters, waits in or leaves a funnel stage,
 
 Automations cannot delete records or decide approvals.
 
-## 4. What to build now: Traveleo (travel pack), prefix `traveleo/`
+## 4. What to build now: the generic connection only
 
-`lead-welcome`, `ai-call-followup`, `nurture-educate`, `nurture-reengage`, `itinerary-draft`, `quote-send`, `quote-followup`, `payment-link`, `receipt-invoice`, `vendor-request`, `vendor-reminder`, `docs-checklist`, `docs-reminder`, `send-tickets`, `bon-voyage`, `review-request`, `referral-offer`.
+Signing both ways, the `Idempotency-Key` check, and a platform client covering every call in section 3. **No client flows yet.** Each client's flows are handed over separately, one client at a time, once the platform is live and that client is onboarded.
 
-Plus: Traveleo's Meta lead forms → `POST …/leads`; daily ad numbers → `POST …/metrics`; payment-provider confirmations → `POST …/payments`.
+## 5. Path names
 
-Note: steps that send WhatsApp are still waiting on Pankaj's decision about WhatsApp scope. Build those to whatever channel he confirms.
-
-## 5. Later (don't build yet)
-
-- **Mindhood (coach pack)**, prefix `mindhood/`: `registration-confirm`, `zoom-link`, `post-workshop`, `nurture-educate`, `nurture-reengage`, `call-booking`, `proposal-followup`, `payment-link`, `program-welcome`, `review-request`, `referral-offer`. For the ₹99 workshop: Razorpay paid → move to `paid` + record payment; after the session, attendees move to `attended`, and people who didn't join exit with `no_show`.
-- **The Coach Architect's own workspace (agency pack)**, prefix `coach-architect/`, when Pankaj opens it.
-- Any other client: only after they reach proposal stage.
+Each funnel stage names a hook path `<workspace-slug>/<step>` (e.g. `<slug>/lead-welcome`). The platform's industry templates (travel agency, coach/trainer, agency/services, trading/export) list the steps they use. The exact list for a client comes with that client's handover.
 
 ## 6. Nothing to schedule
 
@@ -81,4 +75,4 @@ Wait timers and retries live in the platform. Keystone only reacts to `/hook` ca
 
 - The platform's web address (after the staging deploy, about 17 Dec).
 - The shared secret, entered by Pankaj straight into Keystone's secrets.
-- Traveleo's `workspace_id`, once the workspace is created.
+- Each client's `workspace_id` and flow list, one client at a time.

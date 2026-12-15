@@ -1,4 +1,4 @@
-# Parked for Pankaj — to go through together after Sprint 10
+# Parked for Pankaj — platform items
 
 Setup (needs you, with step-by-step guidance at the time)
 1. ~~Create the private GitHub repo~~ — done 15 Dec (thecoacharchitect-lang/tca-platform). Pushing today evening.
@@ -10,24 +10,17 @@ Setup (needs you, with step-by-step guidance at the time)
 6. Approve before any deployment.
 
 Decisions
-7. Kemtech scope — assumptions built in Sprints 8–9, to confirm with Ashish:
-   - Kemtech sells to companies (B2B), in India and abroad; prospects are found and researched by Keystone (AI) and every first email is approved by Kemtech before it goes.
-   - Outreach by email (LinkedIn/WhatsApp only if you open them); follow-up after 4 days; a quiet company is checked in again after 30 days.
-   - Sales: RFQ → quotation (follow-up after 3 days) → negotiation → purchase order.
-   - Orders: production/sourcing → quality check → dispatch (export documents checklist) → invoice (payment reminder after 30 days) → paid.
-   - Export documents: commercial invoice, packing list, certificate of origin, shipping bill, bill of lading / airway bill, insurance certificate.
-   - Reorder reminder 60 days after an order is paid.
-8. WhatsApp: travel-pack steps that send WhatsApp go through Keystone — confirm that's inside the current scope.
-9. Package prices and fair-use run limits (now: Starter 3,000 / Growth 10,000 / Scale 30,000 per month).
-10. Name for the client CRM/dashboard.
-11. Data kept 30 days after a client leaves — confirm.
-12. Hosting region (assumed Mumbai for data, Cloudflare global edge).
-13. Client agreement terms (drafts in Sprint 10, for a lawyer to review).
-14. When to register The Coach Architect as a business (contracts need the legal name).
-15. Sanchit's email for the Traveleo invite.
-16. Mindhood high-ticket program details (kept generic as "3-month exclusive support program").
-17. Onboarding: if adding funnels fails halfway, the workspace stays half set up — fix now or later?
-18. Legal drafts (docs/legal/) — have a lawyer review them; fill in the legal entity name (needs item 14), a contact email for data requests, payment terms (7 days?), notice period (30 days?), support response time, and the courts (Pune?).
-19. Sub-processors list in the DPA — confirm the email/messaging/calling/AI providers each client uses.
-20. Should the terms gate also block changes on the server (today it blocks the dashboard screen; the records are kept either way)?
+7. Package prices and fair-use run limits (now: Starter 3,000 / Growth 10,000 / Scale 30,000 per month).
+8. Name for the client CRM/dashboard.
+9. Data kept 30 days after a client leaves — confirm.
+10. Hosting region (assumed Mumbai for data, Cloudflare global edge).
+11. Client agreement terms (drafts in Sprint 10, for a lawyer to review).
+12. When to register The Coach Architect as a business (contracts need the legal name).
+13. Onboarding: if adding funnels fails halfway, the workspace stays half set up — fix now or later?
+14. Legal drafts (docs/legal/) — have a lawyer review them; fill in the legal entity name (needs item 12), a contact email for data requests, payment terms (7 days?), notice period (30 days?), support response time, and the courts (Pune?).
+15. Sub-processors list in the DPA — confirm the email/messaging/calling/AI providers each client uses.
+16. Should the terms gate also block changes on the server (today it blocks the dashboard screen; the records are kept either way)?
 
+
+
+Client items live outside the platform (client notes), handled one client at a time after the platform is live.

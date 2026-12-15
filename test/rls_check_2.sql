@@ -7,7 +7,7 @@ insert into approvals(id,workspace_id,kind,title) values ('44444444-0000-4000-80
 insert into dispatches(workspace_id,kind,event,keystone_path,payload,idempotency_key) values ('11111111-0000-4000-8000-000000000001','stage','enter','x/y','{}','k1');
 insert into dispatches(workspace_id,kind,event,keystone_path,payload,idempotency_key) values ('11111111-0000-4000-8000-000000000001','stage','enter','x/y','{}','k1');
 set role authenticated;
--- owner of traveleo
+-- owner of travelco
 select set_config('request.uid','aaaaaaaa-0000-4000-8000-000000000001',false);
 select 'owner sees funnels' t, count(*) from funnels;
 insert into funnels(workspace_id,key,name,record_type) values ('11111111-0000-4000-8000-000000000001','x','X','contact');
