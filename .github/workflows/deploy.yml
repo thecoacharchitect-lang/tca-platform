@@ -52,10 +52,9 @@ jobs:
           S5: ${{ secrets.KEYSTONE_URL }}
           S6: ${{ secrets.KEYSTONE_SHARED_SECRET }}
           S7: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          S8: ${{ secrets.TELEGRAM_BOT_USERNAME }}
         run: |
           missing=""
-          for pair in SUPABASE_SERVICE_KEY:S3 ADMIN_TOKEN:S4 KEYSTONE_URL:S5 KEYSTONE_SHARED_SECRET:S6 TELEGRAM_BOT_TOKEN:S7 TELEGRAM_BOT_USERNAME:S8 CLOUDFLARE_API_TOKEN:CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID:CLOUDFLARE_ACCOUNT_ID; do
+          for pair in SUPABASE_SERVICE_KEY:S3 ADMIN_TOKEN:S4 KEYSTONE_URL:S5 KEYSTONE_SHARED_SECRET:S6 TELEGRAM_BOT_TOKEN:S7 CLOUDFLARE_API_TOKEN:CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID:CLOUDFLARE_ACCOUNT_ID; do
             name="${pair%%:*}"; var="${pair##*:}"
             [ -n "${!var}" ] || missing="$missing $name"
           done
@@ -83,11 +82,10 @@ jobs:
           KEYSTONE_URL: ${{ secrets.KEYSTONE_URL }}
           KEYSTONE_SHARED_SECRET: ${{ secrets.KEYSTONE_SHARED_SECRET }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_BOT_USERNAME: ${{ secrets.TELEGRAM_BOT_USERNAME }}
           APP_URL: ${{ secrets.APP_URL || steps.deploy.outputs.url }}
         run: |
           umask 077
-          jq -n 'env | {SUPABASE_SERVICE_KEY, ADMIN_TOKEN, KEYSTONE_URL, KEYSTONE_SHARED_SECRET, TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME, APP_URL}' > "$RUNNER_TEMP/secrets.json"
+          jq -n 'env | {SUPABASE_SERVICE_KEY, ADMIN_TOKEN, KEYSTONE_URL, KEYSTONE_SHARED_SECRET, TELEGRAM_BOT_TOKEN, APP_URL}' > "$RUNNER_TEMP/secrets.json"
           npx wrangler secret bulk "$RUNNER_TEMP/secrets.json" --env "$TARGET"
           rm -f "$RUNNER_TEMP/secrets.json"
 

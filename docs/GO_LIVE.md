@@ -22,7 +22,6 @@ github.com/thecoacharchitect-lang/tca-platform → **Settings → Secrets and va
 |---|---|
 | `SUPABASE_SERVICE_KEY` | Supabase → keystone-staging → Project Settings → API Keys → **service_role** (secret) key |
 | `TELEGRAM_BOT_TOKEN` | from step 2 |
-| `TELEGRAM_BOT_USERNAME` | the bot's username, without @ |
 | `ADMIN_TOKEN` | a new random password of 40+ characters (your console login; keep it in your password manager) |
 | `KEYSTONE_SHARED_SECRET` | the same value as in Keystone's secrets |
 | `KEYSTONE_URL` | Keystone's staging address |
