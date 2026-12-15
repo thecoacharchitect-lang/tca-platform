@@ -26,3 +26,4 @@ Decisions
 Client items live outside the platform (client notes), handled one client at a time after the platform is live.
 
 21. Supabase legacy keys retire in early 2027: switch the platform from the legacy anon/service_role keys to the new publishable/secret keys before then (Claude, small change).
+22. Branded emails (Pankaj, 15 Dec): invite and sign-in emails in The Coach Architect brand, sent from our own address. Needs (a) branded HTML templates (Claude) pasted into Supabase → Authentication → Email Templates, and (b) a custom sender via SMTP (e.g. Brevo) under Authentication → SMTP Settings — also lifts Supabase's low default email limit.
