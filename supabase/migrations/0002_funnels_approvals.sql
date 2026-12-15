@@ -1,3 +1,4 @@
+set search_path = tca, extensions, public;
 -- The Coach Architect platform · Sprints 2–4: funnels, Keystone dispatches,
 -- approvals, change requests and Telegram linking.
 
@@ -141,7 +142,7 @@ begin
 end $$;
 
 create or replace function can_approve(ws uuid) returns boolean
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = tca, public as $$
   select is_agency_admin() or member_role(ws) in ('owner', 'approver');
 $$;
 

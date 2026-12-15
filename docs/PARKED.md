@@ -1,8 +1,9 @@
 # Parked for Pankaj — to go through together after Sprint 10
 
 Setup (needs you, with step-by-step guidance at the time)
-1. Create the private GitHub repo `tca-platform` under thecoacharchitect-lang.
-2. Create the Supabase project (Keystone's org, Mumbai region).
+1. ~~Create the private GitHub repo~~ — done 15 Dec (thecoacharchitect-lang/tca-platform). Pushing today evening.
+2. Database — DECIDED 15 Dec: no new Supabase project (free limit reached: AyeCircle + Keystone). The platform lives inside Keystone's project in its own `tca` schema. When we go live you will: (a) paste supabase/setup_all.sql into Keystone project → SQL Editor → Run; (b) Project Settings → Data API → Exposed schemas → add `tca` → Save. Both only after you approve go-live.
+   - Decide: client users and Keystone share one sign-in list. Keep "Allow new users to sign up" OFF in Authentication → Sign In / Providers (clients are invited only) — check this doesn't affect Keystone.
 3. Create the client Telegram bot with BotFather.
 4. Paste docs/KEYSTONE_BRIEF.md into the Keystone chat.
 5. Make the Keystone repo private (it is public on GitHub today).

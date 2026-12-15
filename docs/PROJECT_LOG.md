@@ -2,6 +2,11 @@
 
 Decisions and progress, newest first.
 
+## 2026-12-15 — Database moved into Keystone's Supabase project
+- Decision (Pankaj): Supabase free limit reached (AyeCircle + Keystone are both live), so no new project. The platform uses Keystone's project with its own `tca` schema.
+- Migration 0000 creates the schema and grants; all migrations set `search_path = tca`; extensions go to `extensions`. The database client sends the schema with every request (`SUPABASE_SCHEMA`, default `tca`).
+- `supabase/setup_all.sql` (all migrations in one paste). `test/rls_check_schema.sql`: Keystone-style `public` tables stay intact, nothing leaks into `public`, access rules hold.
+
 ## 2026-12-15 — Sprint 10: legal security
 - Migration 0006: `terms_acceptances` (platform-written, one per version), `data_requests`, `contacts.erased_at`.
 - Drafts for lawyer review: Terms of Use, Privacy Policy, Client Service Agreement, Data Processing Terms (DPDP roles, 72-hour breach help, sub-processors, 30-day deletion), served at `/legal/…`.

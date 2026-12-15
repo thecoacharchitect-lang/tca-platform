@@ -1,10 +1,11 @@
+set search_path = tca, extensions, public;
 -- The Coach Architect platform · Sprint 1: workspaces and the CRM core.
 -- Every client business is one workspace. Every CRM row carries workspace_id,
 -- and row-level security lets a signed-in person see only the workspaces they
 -- belong to. Agency admins (Pankaj) see all of them. The Worker forwards the
 -- person's own Supabase token, so these policies are what protect the data.
 
-create extension if not exists pgcrypto;
+create extension if not exists pgcrypto with schema extensions;
 
 -- ── Workspaces and people ──────────────────────────────────────────────────
 
@@ -43,27 +44,27 @@ create index if not exists workspace_members_user on workspace_members (user_id)
 -- ── Access helpers (security definer so policies don't recurse) ────────────
 
 create or replace function is_agency_admin() returns boolean
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = tca, public as $$
   select exists (select 1 from agency_admins where user_id = auth.uid());
 $$;
 
 create or replace function member_role(ws uuid) returns text
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = tca, public as $$
   select role from workspace_members where workspace_id = ws and user_id = auth.uid();
 $$;
 
 create or replace function can_read(ws uuid) returns boolean
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = tca, public as $$
   select is_agency_admin() or member_role(ws) is not null;
 $$;
 
 create or replace function can_write(ws uuid) returns boolean
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = tca, public as $$
   select is_agency_admin() or member_role(ws) in ('owner', 'approver', 'builder', 'account_manager');
 $$;
 
 create or replace function can_delete(ws uuid) returns boolean
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = tca, public as $$
   select is_agency_admin() or member_role(ws) = 'owner';
 $$;
 

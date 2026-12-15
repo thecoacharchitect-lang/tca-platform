@@ -198,6 +198,8 @@ describe("Supabase client", () => {
     expect(u1.searchParams.get("workspace_id")).toBe("eq.ws-1");
     expect(u1.searchParams.get("email")).toBe("ilike.a\\_b\\%c@example.com");
     expect((calls[0].init.headers as Record<string, string>).Authorization).toBe("Bearer user-token");
+    expect((calls[0].init.headers as Record<string, string>)["Accept-Profile"]).toBe("tca");
+    expect((calls[1].init.headers as Record<string, string>)["Content-Profile"]).toBe("tca");
     const u2 = new URL(calls[1].url);
     expect(u2.searchParams.get("id")).toBe("eq.id-1");
     expect(u2.searchParams.get("workspace_id")).toBe("eq.ws-1");

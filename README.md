@@ -2,7 +2,7 @@
 
 The agency platform of The Coach Architect: one workspace per client business, a CRM that is the client's dashboard, funnels that run each business process, approvals, change requests, a Telegram bot and the agency console. Automations run on **Keystone**; this platform holds the clients' records and decides when Keystone runs.
 
-Stack, same as Keystone: a Cloudflare Worker (TypeScript), Supabase (Postgres, Mumbai), a Durable Object for exact-time wait timers and a Queue for retries.
+Stack, same as Keystone: a Cloudflare Worker (TypeScript), Supabase (Postgres, Mumbai), a Durable Object for exact-time wait timers and a Queue for retries. The database is Keystone's Supabase project: the platform's tables sit in their own `tca` schema (Keystone's stay in `public`); every request sends `Accept-Profile/Content-Profile: tca`. Setup: run `supabase/setup_all.sql`, then add `tca` to Exposed schemas.
 
 ## What's built
 
@@ -57,7 +57,7 @@ Keystone signs each call to the platform: `X-Keystone-Timestamp` (Unix seconds, 
 
 - `npm test`: 88 tests.
 - `npm run typecheck`, `npm run build:check`.
-- Migrations 0001–0006 + `test/rls_check*.sql` on a local Postgres (with `test/rls_auth_stub.sql`) check row-level security for real.
+- Migrations 0000–0006 + `test/rls_check*.sql` (`rls_check_schema.sql` proves Keystone's own tables are untouched) on a local Postgres (with `test/rls_auth_stub.sql`) check row-level security for real.
 - `npx vite-node scripts/local-server.ts`: local preview with sample data at `http://localhost:8788/app` and `/console`.
 
 Nothing is deployed. Deploying needs Pankaj's approval.

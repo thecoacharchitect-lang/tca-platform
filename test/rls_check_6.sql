@@ -1,6 +1,7 @@
 drop database if exists s10; create database s10;
 \c s10
 \i test/rls_auth_stub.sql
+\i supabase/migrations/0000_schema.sql
 \i supabase/migrations/0001_workspaces_crm.sql
 \i supabase/migrations/0002_funnels_approvals.sql
 \i supabase/migrations/0003_quotes_content_metrics.sql

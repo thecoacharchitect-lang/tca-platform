@@ -1,3 +1,4 @@
+set search_path = tca, extensions, public;
 -- Sprint 10: legal security — who accepted which terms, and data requests from people in a client's CRM.
 create table if not exists terms_acceptances (
   id            uuid primary key default gen_random_uuid(),
@@ -31,3 +32,7 @@ create policy data_requests_read on data_requests for select to authenticated us
 
 alter table contacts add column if not exists erased_at timestamptz;
 grant select on terms_acceptances, data_requests to authenticated;
+
+-- Everything above, for the platform's server (in case tables existed before 0000 ran).
+grant all on all tables in schema tca to service_role;
+grant execute on all functions in schema tca to service_role;

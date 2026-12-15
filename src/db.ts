@@ -51,6 +51,7 @@ export class PostgrestDb implements Db {
     private readonly apiKey: string,
     private readonly bearer: string,
     private readonly fetcher: typeof fetch = (...a) => fetch(...a),
+    private readonly schema: string = "tca",
   ) {}
 
   private headers(extra: Record<string, string> = {}): Record<string, string> {
@@ -59,6 +60,9 @@ export class PostgrestDb implements Db {
       Authorization: `Bearer ${this.bearer}`,
       "Content-Type": "application/json",
       Accept: "application/json",
+      // The platform's tables live in their own schema inside Keystone's Supabase project.
+      "Accept-Profile": this.schema,
+      "Content-Profile": this.schema,
       ...extra,
     };
   }

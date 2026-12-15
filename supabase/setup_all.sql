@@ -1,0 +1,642 @@
+-- All platform migrations in order, for pasting into the Supabase SQL Editor of Keystone's project.
+-- Generated from supabase/migrations/. Safe to run twice.
+
+-- ===== supabase/migrations/0000_schema.sql =====
+-- The platform lives in its own schema, `tca`, inside Keystone's Supabase project,
+-- so its tables never mix with Keystone's (which stay in `public`).
+create schema if not exists tca;
+create schema if not exists extensions;
+grant usage on schema tca to anon, authenticated, service_role;
+-- The platform's server (service key) can use everything it creates here.
+alter default privileges in schema tca grant all on tables to service_role;
+alter default privileges in schema tca grant all on sequences to service_role;
+alter default privileges in schema tca grant execute on functions to service_role;
+
+-- ===== supabase/migrations/0001_workspaces_crm.sql =====
+set search_path = tca, extensions, public;
+-- The Coach Architect platform · Sprint 1: workspaces and the CRM core.
+-- Every client business is one workspace. Every CRM row carries workspace_id,
+-- and row-level security lets a signed-in person see only the workspaces they
+-- belong to. Agency admins (Pankaj) see all of them. The Worker forwards the
+-- person's own Supabase token, so these policies are what protect the data.
+
+create extension if not exists pgcrypto with schema extensions;
+
+-- ── Workspaces and people ──────────────────────────────────────────────────
+
+create table if not exists workspaces (
+  id          uuid primary key default gen_random_uuid(),
+  slug        text not null unique check (slug ~ '^[a-z0-9][a-z0-9-]{1,40}$'),
+  name        text not null,
+  kind        text not null default 'client' check (kind in ('client', 'agency')),
+  plan        text not null default 'starter' check (plan in ('starter', 'growth', 'scale', 'internal')),
+  timezone    text not null default 'Asia/Kolkata',
+  currency    text not null default 'INR' check (currency ~ '^[A-Z]{3}$'),
+  language    text not null default 'en',
+  brand       jsonb not null default '{}'::jsonb,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+-- Agency staff. Only the service role writes here (no policy allows it).
+create table if not exists agency_admins (
+  user_id     uuid primary key references auth.users (id) on delete cascade,
+  created_at  timestamptz not null default now()
+);
+
+-- Who belongs to which workspace, and as what. Roles reserved for SaaS mode
+-- (builder, account_manager) exist now so turning SaaS on is not a rebuild.
+create table if not exists workspace_members (
+  workspace_id      uuid not null references workspaces (id) on delete cascade,
+  user_id           uuid not null references auth.users (id) on delete cascade,
+  role              text not null check (role in ('owner', 'approver', 'viewer', 'builder', 'account_manager')),
+  telegram_chat_id  text,
+  created_at        timestamptz not null default now(),
+  primary key (workspace_id, user_id)
+);
+create index if not exists workspace_members_user on workspace_members (user_id);
+
+-- ── Access helpers (security definer so policies don't recurse) ────────────
+
+create or replace function is_agency_admin() returns boolean
+language sql stable security definer set search_path = tca, public as $$
+  select exists (select 1 from agency_admins where user_id = auth.uid());
+$$;
+
+create or replace function member_role(ws uuid) returns text
+language sql stable security definer set search_path = tca, public as $$
+  select role from workspace_members where workspace_id = ws and user_id = auth.uid();
+$$;
+
+create or replace function can_read(ws uuid) returns boolean
+language sql stable security definer set search_path = tca, public as $$
+  select is_agency_admin() or member_role(ws) is not null;
+$$;
+
+create or replace function can_write(ws uuid) returns boolean
+language sql stable security definer set search_path = tca, public as $$
+  select is_agency_admin() or member_role(ws) in ('owner', 'approver', 'builder', 'account_manager');
+$$;
+
+create or replace function can_delete(ws uuid) returns boolean
+language sql stable security definer set search_path = tca, public as $$
+  select is_agency_admin() or member_role(ws) = 'owner';
+$$;
+
+create or replace function touch_updated_at() returns trigger
+language plpgsql as $$ begin new.updated_at := now(); return new; end $$;
+
+-- ── CRM records ────────────────────────────────────────────────────────────
+
+create table if not exists companies (
+  id            uuid primary key default gen_random_uuid(),
+  workspace_id  uuid not null references workspaces (id) on delete cascade,
+  name          text not null,
+  website       text,
+  industry      text,
+  country       text,
+  notes         text,
+  custom        jsonb not null default '{}'::jsonb,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+create index if not exists companies_ws on companies (workspace_id, name);
+
+create table if not exists contacts (
+  id             uuid primary key default gen_random_uuid(),
+  workspace_id   uuid not null references workspaces (id) on delete cascade,
+  company_id     uuid references companies (id) on delete set null,
+  full_name      text not null,
+  email          text,
+  phone          text check (phone is null or phone ~ '^\+[0-9]{8,15}$'),
+  source         text,
+  tags           text[] not null default '{}',
+  score          int not null default 0 check (score between 0 and 100),
+  status         text not null default 'active' check (status in ('active', 'archived', 'do_not_contact')),
+  owner_user_id  uuid references auth.users (id) on delete set null,
+  custom         jsonb not null default '{}'::jsonb,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now()
+);
+-- One person per email and per phone inside a workspace (dedupe).
+create unique index if not exists contacts_ws_email on contacts (workspace_id, lower(email)) where email is not null;
+create unique index if not exists contacts_ws_phone on contacts (workspace_id, phone) where phone is not null;
+create index if not exists contacts_ws_created on contacts (workspace_id, created_at desc);
+
+create table if not exists deals (
+  id              uuid primary key default gen_random_uuid(),
+  workspace_id    uuid not null references workspaces (id) on delete cascade,
+  contact_id      uuid references contacts (id) on delete set null,
+  company_id      uuid references companies (id) on delete set null,
+  title           text not null,
+  value           numeric(14, 2),
+  currency        text check (currency is null or currency ~ '^[A-Z]{3}$'),
+  stage           text not null default 'new',
+  status          text not null default 'open' check (status in ('open', 'won', 'lost')),
+  expected_close  date,
+  custom          jsonb not null default '{}'::jsonb,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now()
+);
+create index if not exists deals_ws_stage on deals (workspace_id, status, stage);
+
+create table if not exists orders (
+  id            uuid primary key default gen_random_uuid(),
+  workspace_id  uuid not null references workspaces (id) on delete cascade,
+  contact_id    uuid references contacts (id) on delete set null,
+  deal_id       uuid references deals (id) on delete set null,
+  reference     text,
+  amount        numeric(14, 2),
+  currency      text check (currency is null or currency ~ '^[A-Z]{3}$'),
+  stage         text not null default 'new',
+  status        text not null default 'open' check (status in ('open', 'complete', 'cancelled')),
+  starts_on     date,
+  custom        jsonb not null default '{}'::jsonb,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+create index if not exists orders_ws_stage on orders (workspace_id, status, stage);
+
+create table if not exists tickets (
+  id            uuid primary key default gen_random_uuid(),
+  workspace_id  uuid not null references workspaces (id) on delete cascade,
+  contact_id    uuid references contacts (id) on delete set null,
+  order_id      uuid references orders (id) on delete set null,
+  subject       text not null,
+  priority      text not null default 'normal' check (priority in ('low', 'normal', 'high')),
+  status        text not null default 'open' check (status in ('open', 'waiting', 'resolved')),
+  custom        jsonb not null default '{}'::jsonb,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+create index if not exists tickets_ws_status on tickets (workspace_id, status);
+
+create table if not exists tasks (
+  id                uuid primary key default gen_random_uuid(),
+  workspace_id      uuid not null references workspaces (id) on delete cascade,
+  title             text not null,
+  due_at            timestamptz,
+  assignee_user_id  uuid references auth.users (id) on delete set null,
+  status            text not null default 'open' check (status in ('open', 'done')),
+  related_type      text check (related_type in ('contact', 'company', 'deal', 'order', 'ticket')),
+  related_id        uuid,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now()
+);
+create index if not exists tasks_ws_due on tasks (workspace_id, status, due_at);
+
+-- One timeline per customer: every message, call, payment, stage change and
+-- note lands here, from people or from Keystone automations.
+create table if not exists activities (
+  id            uuid primary key default gen_random_uuid(),
+  workspace_id  uuid not null references workspaces (id) on delete cascade,
+  contact_id    uuid references contacts (id) on delete cascade,
+  company_id    uuid references companies (id) on delete cascade,
+  deal_id       uuid references deals (id) on delete cascade,
+  order_id      uuid references orders (id) on delete cascade,
+  kind          text not null check (kind ~ '^[a-z][a-z0-9_.]{1,40}$'),
+  summary       text not null,
+  payload       jsonb not null default '{}'::jsonb,
+  actor         text not null default 'user' check (actor in ('user', 'automation', 'system')),
+  occurred_at   timestamptz not null default now(),
+  created_at    timestamptz not null default now()
+);
+create index if not exists activities_contact on activities (workspace_id, contact_id, occurred_at desc);
+create index if not exists activities_deal on activities (workspace_id, deal_id, occurred_at desc);
+
+-- ── updated_at triggers ────────────────────────────────────────────────────
+
+do $$
+declare t text;
+begin
+  foreach t in array array['workspaces', 'companies', 'contacts', 'deals', 'orders', 'tickets', 'tasks'] loop
+    execute format('drop trigger if exists %I_touch on %I', t, t);
+    execute format('create trigger %I_touch before update on %I for each row execute function touch_updated_at()', t, t);
+  end loop;
+end $$;
+
+-- ── Row-level security ─────────────────────────────────────────────────────
+
+alter table workspaces enable row level security;
+alter table agency_admins enable row level security;
+alter table workspace_members enable row level security;
+
+drop policy if exists ws_read on workspaces;
+create policy ws_read on workspaces for select to authenticated using (can_read(id));
+-- Creating and editing workspaces is agency-only and goes through the service role.
+
+drop policy if exists admins_self on agency_admins;
+create policy admins_self on agency_admins for select to authenticated using (user_id = auth.uid());
+
+drop policy if exists members_read on workspace_members;
+create policy members_read on workspace_members for select to authenticated using (can_read(workspace_id));
+
+do $$
+declare t text;
+begin
+  foreach t in array array['companies', 'contacts', 'deals', 'orders', 'tickets', 'tasks', 'activities'] loop
+    execute format('alter table %I enable row level security', t);
+    execute format('drop policy if exists %I_read on %I', t, t);
+    execute format('create policy %I_read on %I for select to authenticated using (can_read(workspace_id))', t, t);
+    execute format('drop policy if exists %I_insert on %I', t, t);
+    execute format('create policy %I_insert on %I for insert to authenticated with check (can_write(workspace_id))', t, t);
+    execute format('drop policy if exists %I_update on %I', t, t);
+    execute format('create policy %I_update on %I for update to authenticated using (can_write(workspace_id)) with check (can_write(workspace_id))', t, t);
+    execute format('drop policy if exists %I_delete on %I', t, t);
+    execute format('create policy %I_delete on %I for delete to authenticated using (can_delete(workspace_id))', t, t);
+  end loop;
+end $$;
+
+-- The timeline is a record of what happened: people can add to it, never edit it.
+drop policy if exists activities_update on activities;
+
+grant select on workspaces, agency_admins, workspace_members to authenticated;
+grant select, insert, update, delete on companies, contacts, deals, orders, tickets, tasks to authenticated;
+grant select, insert, delete on activities to authenticated;
+grant execute on function is_agency_admin(), member_role(uuid), can_read(uuid), can_write(uuid), can_delete(uuid) to authenticated;
+
+-- ===== supabase/migrations/0002_funnels_approvals.sql =====
+set search_path = tca, extensions, public;
+-- The Coach Architect platform · Sprints 2–4: funnels, Keystone dispatches,
+-- approvals, change requests and Telegram linking.
+
+-- ── Funnels ────────────────────────────────────────────────────────────────
+
+create table if not exists funnels (
+  id            uuid primary key default gen_random_uuid(),
+  workspace_id  uuid not null references workspaces (id) on delete cascade,
+  key           text not null check (key ~ '^[a-z][a-z0-9_]{1,40}$'),
+  name          text not null,
+  record_type   text not null check (record_type in ('contact', 'company', 'deal', 'order', 'ticket')),
+  kind          text not null default 'main' check (kind in ('marketing', 'main', 'nurture', 'operations', 'support')),
+  position      int not null default 0,
+  created_at    timestamptz not null default now(),
+  unique (workspace_id, key)
+);
+
+create table if not exists funnel_stages (
+  id            uuid primary key default gen_random_uuid(),
+  workspace_id  uuid not null references workspaces (id) on delete cascade,
+  funnel_id     uuid not null references funnels (id) on delete cascade,
+  key           text not null check (key ~ '^[a-z][a-z0-9_]{1,40}$'),
+  name          text not null,
+  position      int not null,
+  -- After this many hours in the stage, the "while waiting" automations run once.
+  wait_hours    numeric(8, 2) check (wait_hours is null or wait_hours > 0),
+  unique (funnel_id, key)
+);
+
+-- Which Keystone scenario runs when a record enters, waits in or leaves a stage.
+create table if not exists stage_automations (
+  id             uuid primary key default gen_random_uuid(),
+  workspace_id   uuid not null references workspaces (id) on delete cascade,
+  stage_id       uuid not null references funnel_stages (id) on delete cascade,
+  event          text not null check (event in ('enter', 'wait', 'exit')),
+  keystone_path  text not null check (keystone_path ~ '^[a-z0-9][a-z0-9/_-]{1,80}$'),
+  label          text,
+  active         boolean not null default true
+);
+
+-- Couplings: an exit event of one funnel starts another (chain, branch, loop, parallel).
+create table if not exists funnel_links (
+  id              uuid primary key default gen_random_uuid(),
+  workspace_id    uuid not null references workspaces (id) on delete cascade,
+  from_funnel_id  uuid not null references funnels (id) on delete cascade,
+  exit_event      text not null check (exit_event ~ '^[a-z][a-z0-9_]{1,40}$'),
+  to_funnel_id    uuid not null references funnels (id) on delete cascade,
+  to_stage_key    text,
+  unique (from_funnel_id, exit_event, to_funnel_id)
+);
+
+create table if not exists funnel_memberships (
+  id                uuid primary key default gen_random_uuid(),
+  workspace_id      uuid not null references workspaces (id) on delete cascade,
+  funnel_id         uuid not null references funnels (id) on delete cascade,
+  record_type       text not null,
+  record_id         uuid not null,
+  stage_id          uuid not null references funnel_stages (id),
+  status            text not null default 'active' check (status in ('active', 'exited')),
+  entered_at        timestamptz not null default now(),
+  stage_entered_at  timestamptz not null default now(),
+  wait_due_at       timestamptz,
+  wait_fired        boolean not null default false,
+  exit_event        text,
+  exited_at         timestamptz
+);
+-- A record is in a funnel at most once at a time (it can be in several funnels).
+create unique index if not exists memberships_one_active on funnel_memberships (funnel_id, record_id) where status = 'active';
+create index if not exists memberships_board on funnel_memberships (workspace_id, funnel_id, status, stage_id);
+create index if not exists memberships_record on funnel_memberships (workspace_id, record_id, entered_at desc);
+
+-- Calls to Keystone, kept so they are never lost and never sent twice.
+create table if not exists dispatches (
+  id               uuid primary key default gen_random_uuid(),
+  workspace_id     uuid not null references workspaces (id) on delete cascade,
+  kind             text not null check (kind in ('stage', 'approval')),
+  event            text not null,
+  keystone_path    text not null,
+  payload          jsonb not null,
+  idempotency_key  text not null unique,
+  status           text not null default 'pending' check (status in ('pending', 'sent', 'failed')),
+  attempts         int not null default 0,
+  last_error       text,
+  created_at       timestamptz not null default now(),
+  sent_at          timestamptz
+);
+create index if not exists dispatches_ws on dispatches (workspace_id, status, created_at desc);
+
+-- ── Approvals and change requests ──────────────────────────────────────────
+
+create table if not exists approvals (
+  id             uuid primary key default gen_random_uuid(),
+  workspace_id   uuid not null references workspaces (id) on delete cascade,
+  kind           text not null,
+  title          text not null,
+  body           text,
+  preview_url    text check (preview_url is null or preview_url ~ '^https://'),
+  payload        jsonb not null default '{}'::jsonb,
+  contact_id     uuid references contacts (id) on delete set null,
+  deal_id        uuid references deals (id) on delete set null,
+  order_id       uuid references orders (id) on delete set null,
+  callback_path  text check (callback_path is null or callback_path ~ '^[a-z0-9][a-z0-9/_-]{1,80}$'),
+  status         text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'changes_requested')),
+  note           text,
+  decided_by     uuid references auth.users (id) on delete set null,
+  decided_via    text check (decided_via in ('dashboard', 'telegram')),
+  decided_at     timestamptz,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now()
+);
+create index if not exists approvals_ws on approvals (workspace_id, status, created_at desc);
+
+create table if not exists change_requests (
+  id            uuid primary key default gen_random_uuid(),
+  workspace_id  uuid not null references workspaces (id) on delete cascade,
+  title         text not null,
+  details       text,
+  size          text not null default 'unsized' check (size in ('unsized', 'small', 'medium', 'new_flow')),
+  status        text not null default 'open' check (status in ('open', 'in_progress', 'done', 'declined')),
+  created_by    uuid references auth.users (id) on delete set null,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+create index if not exists change_requests_ws on change_requests (workspace_id, status, created_at desc);
+
+-- One-time codes that link a person's Telegram chat to their membership.
+create table if not exists telegram_links (
+  code          text primary key,
+  workspace_id  uuid not null references workspaces (id) on delete cascade,
+  user_id       uuid not null references auth.users (id) on delete cascade,
+  expires_at    timestamptz not null
+);
+
+do $$
+declare t text;
+begin
+  foreach t in array array['approvals', 'change_requests'] loop
+    execute format('drop trigger if exists %I_touch on %I', t, t);
+    execute format('create trigger %I_touch before update on %I for each row execute function touch_updated_at()', t, t);
+  end loop;
+end $$;
+
+create or replace function can_approve(ws uuid) returns boolean
+language sql stable security definer set search_path = tca, public as $$
+  select is_agency_admin() or member_role(ws) in ('owner', 'approver');
+$$;
+
+-- ── Row-level security ─────────────────────────────────────────────────────
+-- Funnel design (funnels, stages, automations, links) is the agency's work:
+-- members read it, only the service role changes it.
+
+do $$
+declare t text;
+begin
+  foreach t in array array['funnels', 'funnel_stages', 'stage_automations', 'funnel_links', 'funnel_memberships', 'approvals', 'change_requests'] loop
+    execute format('alter table %I enable row level security', t);
+    execute format('drop policy if exists %I_read on %I', t, t);
+    execute format('create policy %I_read on %I for select to authenticated using (can_read(workspace_id))', t, t);
+  end loop;
+end $$;
+
+-- Members move records through funnels.
+drop policy if exists funnel_memberships_insert on funnel_memberships;
+create policy funnel_memberships_insert on funnel_memberships for insert to authenticated with check (can_write(workspace_id));
+drop policy if exists funnel_memberships_update on funnel_memberships;
+create policy funnel_memberships_update on funnel_memberships for update to authenticated using (can_write(workspace_id)) with check (can_write(workspace_id));
+
+-- Owners and approvers decide approvals; Keystone creates them (service role).
+drop policy if exists approvals_decide on approvals;
+create policy approvals_decide on approvals for update to authenticated using (can_approve(workspace_id) and status = 'pending') with check (can_approve(workspace_id));
+
+-- Members raise change requests; the agency sizes and closes them (service role).
+drop policy if exists change_requests_insert on change_requests;
+create policy change_requests_insert on change_requests for insert to authenticated
+  with check (can_write(workspace_id) and created_by = auth.uid() and size = 'unsized' and status = 'open');
+
+alter table dispatches enable row level security;   -- service role only
+alter table telegram_links enable row level security; -- service role only
+
+grant select on funnels, funnel_stages, stage_automations, funnel_links to authenticated;
+grant select, insert, update on funnel_memberships to authenticated;
+grant select, update (status, note, decided_by, decided_via, decided_at) on approvals to authenticated;
+grant select, insert on change_requests to authenticated;
+grant execute on function can_approve(uuid) to authenticated;
+
+-- ===== supabase/migrations/0003_quotes_content_metrics.sql =====
+set search_path = tca, extensions, public;
+-- The Coach Architect platform · Sprint 5 (Traveleo build): quotes, payments,
+-- the content calendar and daily ad metrics.
+
+create table if not exists quotes (
+  id                uuid primary key default gen_random_uuid(),
+  workspace_id      uuid not null references workspaces (id) on delete cascade,
+  deal_id           uuid references deals (id) on delete set null,
+  contact_id        uuid references contacts (id) on delete set null,
+  title             text not null,
+  items             jsonb not null default '[]'::jsonb,
+  total             numeric(14, 2) not null default 0 check (total >= 0),
+  currency          text not null check (currency ~ '^[A-Z]{3}$'),
+  status            text not null default 'draft' check (status in ('draft', 'sent', 'accepted', 'declined', 'expired')),
+  valid_until       date,
+  document_url      text check (document_url is null or document_url ~ '^https://'),
+  payment_link_url  text check (payment_link_url is null or payment_link_url ~ '^https://'),
+  custom            jsonb not null default '{}'::jsonb,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now()
+);
+create index if not exists quotes_ws on quotes (workspace_id, status, created_at desc);
+
+create table if not exists payments (
+  id            uuid primary key default gen_random_uuid(),
+  workspace_id  uuid not null references workspaces (id) on delete cascade,
+  contact_id    uuid references contacts (id) on delete set null,
+  deal_id       uuid references deals (id) on delete set null,
+  order_id      uuid references orders (id) on delete set null,
+  quote_id      uuid references quotes (id) on delete set null,
+  amount        numeric(14, 2) not null check (amount >= 0),
+  currency      text not null check (currency ~ '^[A-Z]{3}$'),
+  status        text not null default 'pending' check (status in ('pending', 'paid', 'failed', 'refunded')),
+  provider      text,
+  provider_ref  text,
+  paid_at       timestamptz,
+  custom        jsonb not null default '{}'::jsonb,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+-- One row per provider payment (a webhook sent twice can't record it twice).
+create unique index if not exists payments_provider_ref on payments (workspace_id, provider, provider_ref) where provider_ref is not null;
+create index if not exists payments_ws on payments (workspace_id, status, created_at desc);
+
+create table if not exists content_items (
+  id             uuid primary key default gen_random_uuid(),
+  workspace_id   uuid not null references workspaces (id) on delete cascade,
+  channel        text not null check (channel in ('instagram', 'facebook', 'linkedin', 'email', 'whatsapp', 'blog', 'other')),
+  title          text not null,
+  caption        text,
+  media_urls     text[] not null default '{}',
+  scheduled_for  timestamptz,
+  status         text not null default 'draft' check (status in ('draft', 'pending_approval', 'approved', 'published', 'failed', 'rejected')),
+  approval_id    uuid references approvals (id) on delete set null,
+  published_url  text check (published_url is null or published_url ~ '^https://'),
+  custom         jsonb not null default '{}'::jsonb,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now()
+);
+create index if not exists content_ws on content_items (workspace_id, scheduled_for);
+
+-- One row per day and source (meta_ads, google_ads…), written by Keystone.
+create table if not exists metrics_daily (
+  id            uuid primary key default gen_random_uuid(),
+  workspace_id  uuid not null references workspaces (id) on delete cascade,
+  day           date not null,
+  source        text not null check (source ~ '^[a-z][a-z0-9_]{1,40}$'),
+  spend         numeric(14, 2) not null default 0,
+  currency      text check (currency is null or currency ~ '^[A-Z]{3}$'),
+  impressions   bigint not null default 0,
+  clicks        bigint not null default 0,
+  leads         int not null default 0,
+  updated_at    timestamptz not null default now(),
+  unique (workspace_id, day, source)
+);
+
+do $$
+declare t text;
+begin
+  foreach t in array array['quotes', 'payments', 'content_items'] loop
+    execute format('drop trigger if exists %I_touch on %I', t, t);
+    execute format('create trigger %I_touch before update on %I for each row execute function touch_updated_at()', t, t);
+    execute format('alter table %I enable row level security', t);
+    execute format('drop policy if exists %I_read on %I', t, t);
+    execute format('create policy %I_read on %I for select to authenticated using (can_read(workspace_id))', t, t);
+    execute format('drop policy if exists %I_insert on %I', t, t);
+    execute format('create policy %I_insert on %I for insert to authenticated with check (can_write(workspace_id))', t, t);
+    execute format('drop policy if exists %I_update on %I', t, t);
+    execute format('create policy %I_update on %I for update to authenticated using (can_write(workspace_id)) with check (can_write(workspace_id))', t, t);
+  end loop;
+end $$;
+
+-- Payments are recorded by Keystone from the payment provider; clients only read them.
+drop policy if exists payments_insert on payments;
+drop policy if exists payments_update on payments;
+
+alter table metrics_daily enable row level security;
+drop policy if exists metrics_daily_read on metrics_daily;
+create policy metrics_daily_read on metrics_daily for select to authenticated using (can_read(workspace_id));
+
+grant select, insert, update on quotes, content_items to authenticated;
+grant select on payments, metrics_daily to authenticated;
+
+-- ===== supabase/migrations/0004_security.sql =====
+set search_path = tca, extensions, public;
+-- The Coach Architect platform · Sprint 6 (fine-tune + security): audit log,
+-- workspace closing with a 30-day deletion date, and faster search.
+
+create table if not exists audit_log (
+  id            uuid primary key default gen_random_uuid(),
+  workspace_id  uuid references workspaces (id) on delete set null,
+  actor_kind    text not null check (actor_kind in ('agency', 'user', 'automation', 'telegram', 'system')),
+  actor_id      text,
+  action        text not null,
+  target        text,
+  detail        jsonb not null default '{}'::jsonb,
+  at            timestamptz not null default now()
+);
+create index if not exists audit_ws on audit_log (workspace_id, at desc);
+alter table audit_log enable row level security; -- service role only: written and read by the platform
+
+alter table workspaces add column if not exists status text not null default 'active';
+alter table workspaces add column if not exists delete_after date;
+do $$ begin
+  alter table workspaces add constraint workspaces_status_check check (status in ('active', 'closing'));
+exception when duplicate_object then null; end $$;
+
+-- Search by name, email or phone without reading every row.
+create extension if not exists pg_trgm with schema extensions;
+alter table contacts add column if not exists search_text text
+  generated always as (lower(coalesce(full_name, '') || ' ' || coalesce(email, '') || ' ' || coalesce(phone, ''))) stored;
+create index if not exists contacts_search on contacts using gin (search_text gin_trgm_ops);
+
+-- ===== supabase/migrations/0005_b2b.sql =====
+set search_path = tca, extensions, public;
+-- Sprint 8–9: B2B (Kemtech) support.
+-- Stage checklists: entering a stage can create tasks (meeting prep, export documents).
+alter table funnel_stages add column if not exists checklist jsonb not null default '[]'::jsonb;
+do $$ begin
+  alter table funnel_stages add constraint funnel_stages_checklist_list check (jsonb_typeof(checklist) = 'array' and jsonb_array_length(checklist) <= 15);
+exception when duplicate_object then null; end $$;
+
+-- A task made by the platform carries where it came from, so a retry never doubles it.
+alter table tasks add column if not exists origin text;
+create unique index if not exists tasks_origin on tasks (workspace_id, origin) where origin is not null;
+create index if not exists tasks_related on tasks (workspace_id, related_type, related_id);
+
+-- Orders belong to the buying company too (B2B).
+alter table orders add column if not exists company_id uuid references companies (id) on delete set null;
+create index if not exists orders_company on orders (workspace_id, company_id);
+
+-- Finding a company again by name or website.
+alter table companies add column if not exists domain text
+  generated always as (nullif(lower(regexp_replace(coalesce(website, ''), '^(https?://)?(www\.)?([^/?#]+).*$', '\3')), '')) stored;
+create index if not exists companies_name on companies (workspace_id, lower(name));
+create index if not exists companies_domain on companies (workspace_id, domain);
+create index if not exists contacts_company on contacts (workspace_id, company_id);
+
+-- ===== supabase/migrations/0006_legal.sql =====
+set search_path = tca, extensions, public;
+-- Sprint 10: legal security — who accepted which terms, and data requests from people in a client's CRM.
+create table if not exists terms_acceptances (
+  id            uuid primary key default gen_random_uuid(),
+  workspace_id  uuid references workspaces (id) on delete cascade,
+  user_id       uuid not null references auth.users (id) on delete cascade,
+  document      text not null check (document in ('terms', 'privacy', 'client_agreement', 'dpa')),
+  version       text not null check (version ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}(-[a-z]+)?$'),
+  accepted_at   timestamptz not null default now(),
+  ip            text,
+  user_agent    text
+);
+create unique index if not exists terms_once on terms_acceptances (coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'::uuid), user_id, document, version);
+alter table terms_acceptances enable row level security;
+drop policy if exists terms_read_own on terms_acceptances;
+create policy terms_read_own on terms_acceptances for select to authenticated using (user_id = auth.uid() or is_agency_admin());
+-- Written by the platform only (service key), so the record can't be edited afterwards.
+
+create table if not exists data_requests (
+  id            uuid primary key default gen_random_uuid(),
+  workspace_id  uuid not null references workspaces (id) on delete cascade,
+  kind          text not null check (kind in ('access', 'erasure')),
+  contact_ref   text not null,           -- the contact id at the time (the contact itself may be erased)
+  requested_by  uuid references auth.users (id) on delete set null,
+  note          text check (char_length(note) <= 500),
+  done_at       timestamptz not null default now()
+);
+create index if not exists data_requests_ws on data_requests (workspace_id, done_at desc);
+alter table data_requests enable row level security;
+drop policy if exists data_requests_read on data_requests;
+create policy data_requests_read on data_requests for select to authenticated using (member_role(workspace_id) = 'owner' or is_agency_admin());
+
+alter table contacts add column if not exists erased_at timestamptz;
+grant select on terms_acceptances, data_requests to authenticated;
+
+-- Everything above, for the platform's server (in case tables existed before 0000 ran).
+grant all on all tables in schema tca to service_role;
+grant execute on all functions in schema tca to service_role;

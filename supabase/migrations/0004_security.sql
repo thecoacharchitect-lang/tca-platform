@@ -1,3 +1,4 @@
+set search_path = tca, extensions, public;
 -- The Coach Architect platform · Sprint 6 (fine-tune + security): audit log,
 -- workspace closing with a 30-day deletion date, and faster search.
 
@@ -21,7 +22,7 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 
 -- Search by name, email or phone without reading every row.
-create extension if not exists pg_trgm;
+create extension if not exists pg_trgm with schema extensions;
 alter table contacts add column if not exists search_text text
   generated always as (lower(coalesce(full_name, '') || ' ' || coalesce(email, '') || ' ' || coalesce(phone, ''))) stored;
 create index if not exists contacts_search on contacts using gin (search_text gin_trgm_ops);

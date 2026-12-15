@@ -32,6 +32,12 @@ Phase: Digital security (Sprint 6). Legal security comes last (Sprint 10).
 - Retention (daily 19:00 IST run, no new schedule): outbound call records after 90 days, audit entries after 400 days, closed workspaces 30 days after closing.
 - India's DPDP Act 2023 / DPDP Rules 2025: the client is the Data Fiduciary, we are the Data Processor. Breach: tell the client without delay so they can notify the Data Protection Board (detailed report within 72 hours) and the people affected.
 
+## Sharing Keystone's Supabase project
+- Platform tables live in schema `tca`; Keystone's tables in `public` are never touched (checked by `test/rls_check_schema.sql`).
+- Both share one sign-in list (Supabase Auth) and one service key. Client users can only reach `tca` rows their membership allows; the service key stays in Worker secrets only.
+- Keep public sign-ups off; clients join by invite.
+- Split into its own project when moving to Supabase Pro.
+
 ## Secrets (Worker secrets only — never in code, chat or the repo)
 
 `SUPABASE_SERVICE_KEY`, `SUPABASE_ANON_KEY`, `ADMIN_TOKEN`, `KEYSTONE_SHARED_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`.

@@ -7,7 +7,7 @@ import { KeystoneSender, Outbox, type RetryScheduler } from "./outbox";
 import { PostgrestDb } from "./db";
 import type { Env } from "./index";
 
-export const serviceDbFor = (env: Env) => new PostgrestDb(env.SUPABASE_URL, env.SUPABASE_SERVICE_KEY, env.SUPABASE_SERVICE_KEY);
+export const serviceDbFor = (env: Env) => new PostgrestDb(env.SUPABASE_URL, env.SUPABASE_SERVICE_KEY, env.SUPABASE_SERVICE_KEY, undefined, env.SUPABASE_SCHEMA ?? "tca");
 
 export class QueueRetries implements RetryScheduler {
   constructor(private readonly queue: Queue | undefined) {}

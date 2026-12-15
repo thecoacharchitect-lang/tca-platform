@@ -38,6 +38,8 @@ export interface Env {
   APP_URL?: string;
   DISPATCH_QUEUE?: Queue;
   FUNNEL_TIMER?: DurableObjectNamespace;
+  /** Postgres schema holding the platform's tables (default "tca", inside Keystone's project). */
+  SUPABASE_SCHEMA?: string;
   RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> };
 }
 
@@ -60,8 +62,8 @@ export interface Deps {
 }
 
 const defaultDeps: Deps = {
-  userDb: (env, token) => new PostgrestDb(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, token),
-  serviceDb: (env) => new PostgrestDb(env.SUPABASE_URL, env.SUPABASE_SERVICE_KEY, env.SUPABASE_SERVICE_KEY),
+  userDb: (env, token) => new PostgrestDb(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, token, undefined, env.SUPABASE_SCHEMA ?? "tca"),
+  serviceDb: (env) => new PostgrestDb(env.SUPABASE_URL, env.SUPABASE_SERVICE_KEY, env.SUPABASE_SERVICE_KEY, undefined, env.SUPABASE_SCHEMA ?? "tca"),
   sender: (env) => new KeystoneSender(env.KEYSTONE_URL ?? "", env.KEYSTONE_SHARED_SECRET ?? ""),
   retries: (env) => new QueueRetries(env.DISPATCH_QUEUE),
   timers: (env) => new DurableTimers(env.FUNNEL_TIMER),
