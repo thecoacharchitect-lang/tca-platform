@@ -249,7 +249,7 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
   const approvals = () => new Approvals(c.actor === "automation" || !c.token ? c.deps.serviceDb(c.env) : c.db, c.wsId, c.outbox, c.bot, c.deps.serviceDb(c.env));
   const [a, b, d] = rest;
   // Approvals are the client's decision: agency people see them but don't decide them.
-  if (c.token && c.agency && a === "approvals" && method !== "GET") return fail(403, "Approvals are your client's decision. They approve from their dashboard or Telegram.");
+  if (((c.token && c.agency) || (!c.token && c.actor === "agency")) && a === "approvals" && method !== "GET") return fail(403, "Approvals are your client's decision. They approve from their dashboard or Telegram.");
   // Done-for-you: unless the agency switched "Client can edit" on, client people only see, approve and ask.
   if (c.token && method !== "GET" && wsRow.client_can_edit !== true) {
     const allowed = a === "approvals" || a === "terms" || a === "telegram" || (a === "requests" && method === "POST") || (a === "contacts" && d === "erase") || (a === "tasks" && !!b && !d && method === "PATCH");
@@ -676,9 +676,27 @@ async function adminRoute(env: Env, deps: Deps, req: Request, parts: string[], u
     const sub = parts.slice(3);
     if (sub.length === 0 && method === "PATCH") {
       const raw = ((await body()) ?? {}) as Row;
-      if (raw.client_can_edit !== undefined && raw.status === undefined) {
-        if (typeof raw.client_can_edit !== "boolean") throw new ValidationError(["client_can_edit must be true or false"]);
-        const [row] = await db.updateWhere("workspaces", { id: wsId }, { client_can_edit: raw.client_can_edit });
+      // Details the agency can change from the console: name, address (slug), plan, currency, time zone,
+      // and the "Client can edit" switch. Closing/reopening is separate (status) because it schedules deletion.
+      if (raw.status === undefined) {
+        const details = validate({
+          name: { type: "string", max: 120 },
+          slug: { type: "string", max: 41 },
+          plan: { type: "string", oneOf: ["starter", "growth", "scale", "internal"] },
+          currency: { type: "currency" },
+          timezone: { type: "string", max: 60 },
+        }, Object.fromEntries(Object.entries(raw).filter(([k]) => k !== "client_can_edit")));
+        if (details.name !== undefined && !String(details.name).trim()) throw new ValidationError(["name can't be empty"]);
+        if (details.slug !== undefined && !/^[a-z0-9][a-z0-9-]{1,40}$/.test(String(details.slug))) throw new ValidationError(["address: lower-case letters, numbers and - only"]);
+        if (details.timezone !== undefined) { try { new Intl.DateTimeFormat("en", { timeZone: String(details.timezone) }); } catch { throw new ValidationError(["unknown time zone"]); } }
+        const patch: Row = { ...details };
+        if (raw.client_can_edit !== undefined) {
+          if (typeof raw.client_can_edit !== "boolean") throw new ValidationError(["client_can_edit must be true or false"]);
+          patch.client_can_edit = raw.client_can_edit;
+        }
+        if (!Object.keys(patch).length) throw new ValidationError(["nothing to change"]);
+        if (patch.slug && patch.slug !== ws.slug && (await db.select("workspaces", { slug: patch.slug }, { limit: 1 })).length) return fail(409, "That address is already used by another client");
+        const [row] = await db.updateWhere("workspaces", { id: wsId }, patch);
         return json({ workspace: row });
       }
       const data = validate({ status: { type: "string", required: true, oneOf: ["active", "closing"] } }, raw);
@@ -804,6 +822,8 @@ export async function overview(db: Db, now = new Date()): Promise<Row[]> {
       kind: ws.kind,
       status: ws.status ?? "active",
       client_can_edit: ws.client_can_edit === true,
+      currency: ws.currency,
+      timezone: ws.timezone,
       delete_after: ws.delete_after ?? null,
       contacts,
       in_funnels: inFunnels,

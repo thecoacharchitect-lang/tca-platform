@@ -97,3 +97,31 @@ describe("Removing a person from a workspace", () => {
     expect((await asAdmin(w, "POST", `/admin/workspaces/${ws}/invite`, { email: "right@example.com", role: "owner" })).status).toBe(201);
   });
 });
+
+describe("Console can edit everything", () => {
+  it("edits client details, refuses a taken address and bad values", async () => {
+    const r = await asAdmin(w, "PATCH", `/admin/workspaces/${ws}`, { name: "Travel Co Renamed", plan: "growth", currency: "INR", timezone: "Asia/Dubai", slug: "travelco-2" });
+    expect(r.status).toBe(200);
+    expect(r.body.workspace).toMatchObject({ name: "Travel Co Renamed", plan: "growth", currency: "INR", timezone: "Asia/Dubai", slug: "travelco-2" });
+    const other = (await asAdmin(w, "POST", "/admin/onboard", { workspace: { slug: "other-co", name: "Other", plan: "starter", currency: "INR" } })).body.workspace;
+    expect(other).toBeTruthy();
+    expect((await asAdmin(w, "PATCH", `/admin/workspaces/${ws}`, { slug: "other-co" })).status).toBe(409);
+    expect((await asAdmin(w, "PATCH", `/admin/workspaces/${ws}`, { slug: "Bad Slug" })).status).toBe(400);
+    expect((await asAdmin(w, "PATCH", `/admin/workspaces/${ws}`, { timezone: "Mars/Olympus" })).status).toBe(400);
+    expect((await asAdmin(w, "PATCH", `/admin/workspaces/${ws}`, { plan: "platinum" })).status).toBe(400);
+    expect((await asAdmin(w, "PATCH", `/admin/workspaces/${ws}`, {})).status).toBe(400);
+  });
+
+  it("works inside a client's account from the console, but approvals stay the client's", async () => {
+    expect((await asAdmin(w, "POST", `/admin/workspaces/${ws}/contacts`, { full_name: "From console" })).status).toBe(201);
+    const ap = (await asKeystone(w, "POST", `/keystone/w/${ws}/approvals`, { kind: "post", title: "x" })).body.approval;
+    expect((await asAdmin(w, "POST", `/admin/workspaces/${ws}/approvals/${ap.id}/decide`, { decision: "approved" })).status).toBe(403);
+    expect((await asAdmin(w, "GET", `/admin/workspaces/${ws}/approvals`)).status).toBe(200);
+  });
+
+  it("changes a person's role", async () => {
+    const r = await asAdmin(w, "POST", `/admin/workspaces/${ws}/members`, { user_id: USER_ID, role: "approver" });
+    expect(r.status).toBe(201);
+    expect((await w.db.select("workspace_members", { workspace_id: ws, user_id: USER_ID }))[0].role).toBe("approver");
+  });
+});

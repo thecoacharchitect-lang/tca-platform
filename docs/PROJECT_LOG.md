@@ -2,6 +2,15 @@
 
 Decisions and progress, newest first.
 
+## 2026-12-16 — Console can edit everything (not yet deployed)
+
+- Pankaj: "I should be able to edit anything and everything from console."
+- Client panel: **Open their dashboard ↗** opens that client's full dashboard with agency rights using the console's access (no signing in as anyone); "Back to console" returns. Workspace switcher lists every client.
+- **Edit details**: name, address (slug), plan, currency, time zone. **Role** dropdown per person. **Remove** per person.
+- Already in the console: funnel builder, templates, packs, change requests, usage, alerts/resend, agency team, client-can-edit switch, close/reopen.
+- Approvals stay the client's decision, from the console too (server refuses).
+- 111 tests; checked in a browser end to end.
+
 ## 2026-12-16 — Remove a person from a client (not yet deployed)
 
 - Console → client → People → **Remove** (click twice to confirm). Access ends at once, their Telegram link codes for that client are cleared, the removal is in the audit log. Their sign-in account stays (they may belong elsewhere).

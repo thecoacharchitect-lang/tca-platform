@@ -203,6 +203,25 @@
 
   const ROLE_LABEL = { owner: "Owner (client)", approver: "Approver (client)", viewer: "Viewer (client)", account_manager: "Account manager (agency)", builder: "Builder (agency)" };
 
+  // Client details: name, address, plan, currency, time zone.
+  function details(w) {
+    const f = (label, el) => h("label", { style: "display:block;margin:10px 0" }, h("div", { class: "muted", style: "font-size:13px;margin-bottom:4px", text: label }), el);
+    const name = h("input", { value: w.name, required: true, maxlength: 120 });
+    const slug = h("input", { value: w.slug, required: true, pattern: "[a-z0-9][a-z0-9-]{1,40}" });
+    const plan = h("select", {}, ["starter", "growth", "scale", "internal"].map((p) => h("option", { value: p, selected: p === w.plan ? true : null, text: p })));
+    const currency = h("input", { value: w.currency || "INR", required: true, pattern: "[A-Z]{3}", maxlength: 3 });
+    const tz = h("input", { value: w.timezone || "Asia/Kolkata", required: true });
+    openDrawer(h("h2", { text: `Edit ${w.name}` }),
+      h("form", { onsubmit: async (e) => {
+        e.preventDefault();
+        try {
+          const { workspace: row } = await api("PATCH", `/workspaces/${w.id}`, { name: name.value.trim(), slug: slug.value.trim(), plan: plan.value, currency: currency.value.trim().toUpperCase(), timezone: tz.value.trim() });
+          toast("Saved"); Object.assign(w, row); workspace(w);
+        } catch (err) { toast(err.message); }
+      } }, f("Name", name), f("Address (slug)", slug), f("Plan", plan), f("Currency (3 letters, e.g. INR, AED)", currency), f("Time zone (e.g. Asia/Kolkata, Asia/Dubai)", tz),
+        h("div", { class: "row", style: "margin-top:14px" }, h("button", { class: "btn primary small", type: "submit" }, "Save"), h("button", { class: "btn small", type: "button", onclick: () => workspace(w) }, "Cancel"))));
+  }
+
   async function workspace(w) {
     openDrawer(h("p", { class: "muted", text: "Loading…" }));
     try {
@@ -215,6 +234,11 @@
       openDrawer(
         h("h2", { text: w.name }), h("p", { class: "muted", text: `${w.plan} plan · ${w.slug}` }),
         w.status === "closing" ? h("p", { class: "badge r", text: `Closing · data deleted after ${w.delete_after}` }) : null,
+        // Everything inside the client's account (contacts, pipelines, tasks, quotes, content, reports...)
+        // opens in their dashboard with agency rights, from here, without signing in as anyone.
+        h("div", { class: "row", style: "margin-top:10px" },
+          h("button", { class: "btn primary small", type: "button", onclick: () => { window.open(`/app?console=${w.id}`, "_blank"); } }, "Open their dashboard ↗"),
+          h("button", { class: "btn small", type: "button", onclick: () => details(w) }, "Edit details")),
         h("h3", { style: "margin-top:16px", text: "People" }),
         members.length ? h("ul", {}, members.map((m) => {
           const who = m.email || m.user_id.slice(0, 8) + "…";
@@ -223,7 +247,10 @@
             if (btn.dataset.armed !== "1") { btn.dataset.armed = "1"; btn.textContent = `Remove ${who}?`; btn.classList.add("danger"); setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = ""; btn.textContent = "Remove"; btn.classList.remove("danger"); } }, 5000); return; }
             try { await api("DELETE", `/workspaces/${w.id}/members/${m.user_id}`); toast(`${who} removed`); workspace(w); } catch (err) { toast(err.message); }
           } }, "Remove");
-          return h("li", { class: "row", style: "justify-content:space-between;gap:8px" }, h("span", { text: `${who} · ${ROLE_LABEL[m.role] || m.role}${m.telegram_chat_id ? " · Telegram linked" : ""}` }), btn);
+          const roleSel = h("select", { "aria-label": `Role for ${who}`, onchange: async (e) => {
+            try { await api("POST", `/workspaces/${w.id}/members`, { user_id: m.user_id, role: e.target.value }); toast(`${who} is now ${ROLE_LABEL[e.target.value]}`); } catch (err) { toast(err.message); e.target.value = m.role; }
+          } }, Object.keys(ROLE_LABEL).map((r) => h("option", { value: r, selected: r === m.role ? true : null, text: ROLE_LABEL[r] })));
+          return h("li", { class: "row", style: "justify-content:space-between;gap:8px;flex-wrap:wrap" }, h("span", { text: `${who}${m.telegram_chat_id ? " · Telegram linked" : ""}` }), h("span", { class: "row", style: "gap:6px" }, roleSel, btn));
         })) : h("p", { class: "muted", text: "Nobody yet." }),
         h("form", { class: "row", onsubmit: async (e) => { e.preventDefault(); try { await api("POST", `/workspaces/${w.id}/invite`, { email: email.value, role: role.value }); toast("Invite sent"); workspace(w); } catch (err) { toast(err.message); } } }, email, role, h("button", { class: "btn small primary", type: "submit" }, "Invite")),
         h("h3", { style: "margin-top:16px", text: "Funnels" }),

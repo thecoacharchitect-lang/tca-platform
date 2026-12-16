@@ -54,11 +54,30 @@
     saveSession(j.access_token, j.refresh_token, j.expires_in);
   }
   function signOut() {
+    if (consoleMode()) { location.href = "/console"; return; }
     sessionStorage.removeItem("tca.session");
     S.token = S.refresh = null;
     showLogin();
   }
+  // Console mode: opened from the agency console ("Open dashboard"), using the console's own access
+  // instead of a person's sign-in. Same screens, agency rights, every change in the audit log.
+  const CONSOLE_WS = new URLSearchParams(location.search).get("console");
+  const consoleToken = () => { try { return sessionStorage.getItem("tca.admin"); } catch { return null; } };
+  const consoleMode = () => !!(CONSOLE_WS && consoleToken());
+  async function consoleApi(method, path, body) {
+    const r = await fetch(`/admin${path}`, { method, headers: { Authorization: `Bearer ${consoleToken()}`, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    if (r.status === 204) return null;
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) { location.href = "/console"; throw new Error("Console locked"); }
+    if (!r.ok) throw new Error(j.problems ? j.problems.join(" · ") : j.error || `Error ${r.status}`);
+    return j;
+  }
   async function api(method, path, body) {
+    if (consoleMode()) {
+      const m = path.match(/^\/w\/([0-9a-f-]{36})(.*)$/i);
+      if (!m) throw new Error("Not available from the console");
+      return consoleApi(method, `/workspaces/${m[1]}${m[2]}`, body);
+    }
     try { await refreshIfNeeded(); } catch { signOut(); throw new Error("Please sign in again"); }
     const r = await fetch(`/api${path}`, { method, headers: { Authorization: `Bearer ${S.token}`, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     if (r.status === 204) return null;
@@ -389,7 +408,7 @@
     async settings(el) {
       $("title").textContent = "Settings";
       const out = h("div");
-      el.replaceChildren(h("div", { class: "card", style: "max-width:560px" },
+      el.replaceChildren(consoleMode() ? h("div", { class: "card", style: "max-width:560px" }, h("h3", { text: "Telegram" }), h("p", { class: "muted", text: "Each person connects their own Telegram from their dashboard." })) : h("div", { class: "card", style: "max-width:560px" },
         h("h3", { text: "Connect Telegram" }),
         h("p", { class: "muted", text: "Get approvals with one-tap buttons, hot-lead alerts and your daily summary on Telegram." }),
         h("button", { class: "btn primary", type: "button", onclick: async () => {
@@ -402,8 +421,8 @@
         } }, "Connect Telegram"), out),
         h("div", { class: "card", style: "max-width:560px;margin-top:16px" },
           h("h3", { text: "Download your data" }),
-          h("p", { class: "muted", text: S.ws.my_role === "owner" ? "A spreadsheet (CSV) of each record type." : "A spreadsheet (CSV) of each record type. Only the workspace owner can download it." }),
-          S.ws.my_role !== "owner" ? null : h("div", { class: "row", style: "flex-wrap:wrap" }, ["contacts", "companies", "deals", "orders", "quotes", "payments", "tickets", "activities"].map((t) =>
+          h("p", { class: "muted", text: S.ws.my_role === "owner" || consoleMode() ? "A spreadsheet (CSV) of each record type." : "A spreadsheet (CSV) of each record type. Only the workspace owner can download it." }),
+          S.ws.my_role !== "owner" && !consoleMode() ? null : h("div", { class: "row", style: "flex-wrap:wrap" }, ["contacts", "companies", "deals", "orders", "quotes", "payments", "tickets", "activities"].map((t) =>
             h("button", { class: "btn small", type: "button", onclick: () => download(t) }, t[0].toUpperCase() + t.slice(1))))),
         h("div", { class: "card", style: "max-width:560px;margin-top:16px" },
           h("h3", { text: "Agreements" }),
@@ -413,8 +432,10 @@
 
   async function download(type, path) {
     try {
-      await refreshIfNeeded();
-      const r = await fetch(`/api/w/${S.ws.id}${path || `/export/${type}`}`, { headers: { Authorization: `Bearer ${S.token}` } });
+      const sub = path || `/export/${type}`;
+      let r;
+      if (consoleMode()) r = await fetch(`/admin/workspaces/${S.ws.id}${sub}`, { headers: { Authorization: `Bearer ${consoleToken()}` } });
+      else { await refreshIfNeeded(); r = await fetch(`/api/w/${S.ws.id}${sub}`, { headers: { Authorization: `Bearer ${S.token}` } }); }
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || `Error ${r.status}`); }
       const name = (r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] || `${type}.csv`;
       const url = URL.createObjectURL(await r.blob());
@@ -427,6 +448,7 @@
 
   // Terms each person must accept before working in a workspace (owners also accept the client agreement).
   async function checkTerms() {
+    if (consoleMode()) return; // terms are accepted by the client's people, not the console
     let items;
     try { items = (await wsApi("GET", "/terms")).items; } catch { return; }
     const open = items.filter((t) => !t.accepted);
@@ -578,8 +600,23 @@
   }
 
   // ── start ──
+  async function startConsole() {
+    const { items } = await consoleApi("GET", "/overview");
+    S.wsList = items.map((w) => ({ ...w, access: "agency", my_role: null }));
+    S.ws = S.wsList.find((w) => w.id === CONSOLE_WS);
+    if (!S.ws) { location.href = "/console"; return; }
+    $("wsPick").replaceChildren(...S.wsList.map((w) => h("option", { value: w.id, selected: w.id === S.ws.id ? true : null, text: `${w.name} (managing)` })));
+    $("wsPick").onchange = (e) => { history.replaceState(null, "", `/app?console=${e.target.value}`); location.reload(); };
+    const so = $("signout").querySelector(".t"); if (so) so.textContent = "Back to console";
+    $("login").classList.add("hidden");
+    $("shell").classList.remove("hidden");
+    wsApi("GET", "/approvals").then((r) => { S.pending = r.items.length; renderMenu(S.pending); }).catch(() => {});
+    go("journey");
+  }
+
   async function start() {
     S.cfg = await (await fetch("/app/config.json")).json();
+    if (consoleMode()) { try { await startConsole(); } catch (err) { toast(err.message); } return; }
     const hash = new URLSearchParams(location.hash.slice(1));
     if (hash.get("access_token")) {
       saveSession(hash.get("access_token"), hash.get("refresh_token"), hash.get("expires_in"));
