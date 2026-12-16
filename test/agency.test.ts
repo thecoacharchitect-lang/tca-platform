@@ -79,3 +79,21 @@ describe("Agency team", () => {
     expect(me.access).toBe("client");
   });
 });
+
+describe("Removing a person from a workspace", () => {
+  it("removes their access and Telegram link codes; 404 if not a member; console-only", async () => {
+    w.deps.findUser = async () => STAFF;
+    await asAdmin(w, "POST", `/admin/workspaces/${ws}/invite`, { email: "wrong@example.com", role: "owner" });
+    await w.db.insert("telegram_links", { code: "ABC123", workspace_id: ws, user_id: STAFF, expires_at: new Date(Date.now() + 6e5).toISOString() });
+    expect((await asUser(w, "DELETE", `/admin/workspaces/${ws}/members/${STAFF}`, undefined, STAFF)).status).toBe(401);
+    expect((await asAdmin(w, "DELETE", `/admin/workspaces/${ws}/members/${STAFF}`)).status).toBe(200);
+    expect(await w.db.select("workspace_members", { workspace_id: ws, user_id: STAFF })).toHaveLength(0);
+    expect(await w.db.select("telegram_links", { user_id: STAFF })).toHaveLength(0);
+    expect((await asAdmin(w, "DELETE", `/admin/workspaces/${ws}/members/${STAFF}`)).status).toBe(404);
+    const log = await w.db.select("audit_log", { workspace_id: ws });
+    expect(log.some((l) => String(l.action).includes("DELETE") && String(l.action).includes("members"))).toBe(true);
+    // the right person can then be invited
+    w.deps.findUser = async () => null;
+    expect((await asAdmin(w, "POST", `/admin/workspaces/${ws}/invite`, { email: "right@example.com", role: "owner" })).status).toBe(201);
+  });
+});

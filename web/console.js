@@ -216,7 +216,15 @@
         h("h2", { text: w.name }), h("p", { class: "muted", text: `${w.plan} plan · ${w.slug}` }),
         w.status === "closing" ? h("p", { class: "badge r", text: `Closing · data deleted after ${w.delete_after}` }) : null,
         h("h3", { style: "margin-top:16px", text: "People" }),
-        members.length ? h("ul", {}, members.map((m) => h("li", { text: `${m.email || m.user_id.slice(0, 8) + "…"} · ${ROLE_LABEL[m.role] || m.role}${m.telegram_chat_id ? " · Telegram linked" : ""}` }))) : h("p", { class: "muted", text: "Nobody yet." }),
+        members.length ? h("ul", {}, members.map((m) => {
+          const who = m.email || m.user_id.slice(0, 8) + "…";
+          // Two-step remove (no browser pop-ups): first click asks, second click removes.
+          const btn = h("button", { class: "btn small ghost", type: "button", onclick: async () => {
+            if (btn.dataset.armed !== "1") { btn.dataset.armed = "1"; btn.textContent = `Remove ${who}?`; btn.classList.add("danger"); setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = ""; btn.textContent = "Remove"; btn.classList.remove("danger"); } }, 5000); return; }
+            try { await api("DELETE", `/workspaces/${w.id}/members/${m.user_id}`); toast(`${who} removed`); workspace(w); } catch (err) { toast(err.message); }
+          } }, "Remove");
+          return h("li", { class: "row", style: "justify-content:space-between;gap:8px" }, h("span", { text: `${who} · ${ROLE_LABEL[m.role] || m.role}${m.telegram_chat_id ? " · Telegram linked" : ""}` }), btn);
+        })) : h("p", { class: "muted", text: "Nobody yet." }),
         h("form", { class: "row", onsubmit: async (e) => { e.preventDefault(); try { await api("POST", `/workspaces/${w.id}/invite`, { email: email.value, role: role.value }); toast("Invite sent"); workspace(w); } catch (err) { toast(err.message); } } }, email, role, h("button", { class: "btn small primary", type: "submit" }, "Invite")),
         h("h3", { style: "margin-top:16px", text: "Funnels" }),
         funnels.length ? h("ul", {}, funnels.map((f) => h("li", {}, h("a", { href: "#", text: f.name, onclick: (e) => { e.preventDefault(); openBuilder(w.id, f.key); } }), ` · ${f.total} in it`))) : h("p", { class: "muted", text: "No funnels yet." }),

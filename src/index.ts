@@ -702,6 +702,15 @@ async function adminRoute(env: Env, deps: Deps, req: Request, parts: string[], u
       }
       return fail(405, "Method not allowed");
     }
+    // Remove a person from this workspace: their access ends at once and their Telegram alerts for it stop.
+    // Their sign-in account stays (they may belong to other workspaces). Logged in the audit log.
+    if (sub[0] === "members" && sub.length === 2 && isUuid(sub[1]) && method === "DELETE") {
+      const userId = sub[1].toLowerCase();
+      const removed = await db.deleteWhere("workspace_members", { workspace_id: wsId, user_id: userId });
+      if (!removed) return fail(404, "That person isn't in this workspace");
+      await db.deleteWhere("telegram_links", { workspace_id: wsId, user_id: userId });
+      return json({ removed: true });
+    }
     if (sub[0] === "invite" && sub.length === 1 && method === "POST") {
       const data = validate({ email: { type: "email", required: true }, role: { type: "string", required: true, oneOf: ROLES } }, await body());
       const userId = await userFor(env, deps, String(data.email));

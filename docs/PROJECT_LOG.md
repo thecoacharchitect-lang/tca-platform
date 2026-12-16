@@ -2,6 +2,11 @@
 
 Decisions and progress, newest first.
 
+## 2026-12-16 — Remove a person from a client (not yet deployed)
+
+- Console → client → People → **Remove** (click twice to confirm). Access ends at once, their Telegram link codes for that client are cleared, the removal is in the audit log. Their sign-in account stays (they may belong elsewhere).
+- Needed because Traveleo's owner email was entered wrongly (askme@traveleogroup.com, already signed in once).
+
 ## 2026-12-16 — End-to-end test (not yet deployed)
 
 - Full test of database rules, API security, every screen (desktop + phone), and live staging read-only. Report: docs/E2E_TEST_2026-12-16.md.

@@ -173,3 +173,4 @@ tr.click{cursor:pointer}tr.click:hover td{background:#F7F3FF}
 
 [hidden] { display: none !important; }
 @media (max-width:760px){.wrap table{min-width:600px}}
+.btn.danger{color:#B42318;border-color:#F4C7C3;background:#FFF5F4}
