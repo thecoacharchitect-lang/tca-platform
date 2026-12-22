@@ -201,7 +201,7 @@
     } catch (err) { toast(err.message); }
   }
 
-  const TASK_NAMES = { gst_recon: "GST reconciliation" };
+  const TASK_NAMES = { gst_recon: "GST reconciliation", marketing: "Marketing" };
   const ROLE_LABEL = { owner: "Owner (client)", approver: "Approver (client)", viewer: "Viewer (client)", account_manager: "Account manager (agency)", builder: "Builder (agency)", user: "Task user (client)" };
 
   // Client details: name, address, plan, currency, time zone.

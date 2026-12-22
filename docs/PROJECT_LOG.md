@@ -170,3 +170,17 @@ Decisions and progress, newest first.
 
 **Waiting on Pankaj**
 - Approval to apply migration 0014 to staging and for a staging release. Nothing has been applied or released.
+
+## Marketing module, step 1 (local branch `marketing-module`; not committed, not deployed)
+
+- Task module `marketing`, off per client until switched on in the console. `src/marketing.ts`, `web/marketing.js`.
+- Setup (platforms, lead sources, steps, quantities, schedule, mix, brand, people) is agency only. Offers/topics and photo/video links: agency, or a client with the task when "Client can edit" is on.
+- `supabase/migrations/0015_marketing.sql` (also in `setup_all.sql`). Apply after 0014. It adds `youtube` and `format` to content. Access checks: `test/rls_check_15.sql`.
+- Not built: file upload (links only), planning, creation, approval flow, scheduling, posting, leads, limits, reports.
+
+## Marketing module, step 2: connected accounts
+
+My work > Marketing > Connections. Keystone connects and keeps every credential (see its
+docs/CLIENT_CONNECTIONS.md); the platform asks it with a signed call and stores nothing
+(src/connections.ts). Client sees status and instructions; only the agency changes them.
+Needs KEYSTONE_URL and KEYSTONE_SHARED_SECRET, and Keystone's migration 0003. No TCA migration.

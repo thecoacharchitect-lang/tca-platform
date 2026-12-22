@@ -11,7 +11,7 @@
 import { DbError, type Db, type Row } from "./db";
 import { ValidationError, validate } from "./schema";
 
-export const TASKS: Record<string, string> = { gst_recon: "GST reconciliation" };
+export const TASKS: Record<string, string> = { gst_recon: "GST reconciliation", marketing: "Marketing" };
 export const MAX_OWNERS = 2;
 export const INCLUDED_USERS = 2;
 
@@ -44,7 +44,7 @@ export interface WorkCtx {
   inviteUser: (email: string) => Promise<string>;
 }
 
-interface Who {
+export interface Who {
   role: string | null;
   owner: boolean;
   agency: boolean;
@@ -53,7 +53,7 @@ interface Who {
   enabled: Row[];
 }
 
-async function who(x: WorkCtx): Promise<Who> {
+export async function who(x: Pick<WorkCtx, "db" | "wsId" | "userId" | "agency">): Promise<Who> {
   const [me] = x.userId ? await x.db.select("workspace_members", { workspace_id: x.wsId, user_id: x.userId }, { limit: 1 }) : [];
   const enabled = await x.db.select("workspace_tasks", { workspace_id: x.wsId });
   const mine = new Set<string>(x.userId ? (await x.db.select("member_tasks", { workspace_id: x.wsId, user_id: x.userId })).map((r) => String(r.task_key)) : []);
@@ -61,8 +61,8 @@ async function who(x: WorkCtx): Promise<Who> {
 }
 
 const isEnabled = (w: Who, key: string) => w.enabled.some((t) => t.task_key === key);
-const canView = (w: Who, key: string) => isEnabled(w, key) && (w.agency || w.owner || w.mine.has(key));
-const canWork = (w: Who, key: string) => isEnabled(w, key) && (w.agency || w.mine.has(key));
+export const canView = (w: Who, key: string) => isEnabled(w, key) && (w.agency || w.owner || w.mine.has(key));
+export const canWork = (w: Who, key: string) => isEnabled(w, key) && (w.agency || w.mine.has(key));
 const canManageTeam = (w: Who) => w.owner || w.agency;
 
 function dbProblem(err: unknown): Response | null {

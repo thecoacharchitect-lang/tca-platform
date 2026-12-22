@@ -137,7 +137,7 @@
   const firstView = () => (isTaskUser() ? "work" : "journey");
   // People and companies share the Contacts menu item.
   const PEOPLE = [["contacts", "People"], ["companies", "Companies"]];
-  const menuKey = (v) => (PEOPLE.some(([k]) => k === v) ? "contacts" : v === "gst" ? "work" : v);
+  const menuKey = (v) => (PEOPLE.some(([k]) => k === v) ? "contacts" : v === "gst" || v === "marketing" ? "work" : v);
   const peopleTabs = (cur) => h("div", { class: "row", role: "tablist", style: "margin-bottom:14px;flex-wrap:wrap" }, PEOPLE.map(([k, label]) =>
     h("button", { class: `btn small${k === cur ? " primary" : ""}`, type: "button", role: "tab", "aria-selected": String(k === cur), onclick: () => k !== cur && go(k) }, label)));
   const due = (t) => (t.due_at ? new Date(t.due_at) : null);
@@ -154,7 +154,7 @@
         key === "approvals" && pending ? h("span", { class: "badge t", text: String(pending) }) : null)));
   }
   async function go(view, opts = {}) {
-    if (isTaskUser() && view !== "work" && view !== "gst") view = "work";
+    if (isTaskUser() && view !== "work" && view !== "gst" && view !== "marketing") view = "work";
     S.view = view;
     if (phone()) $("gnav").classList.add("mini");
     if (opts.funnel) S.funnel = opts.funnel;
@@ -361,7 +361,7 @@
       if (!sorted.length) return el.replaceChildren(h("div", { class: "card" }, h("p", { text: "No content planned yet." })));
       const tone = { approved: "", published: "", pending_approval: "o", draft: "g", failed: "o", rejected: "g" };
       el.replaceChildren(h("div", { class: "grid" }, sorted.map((c) => h("div", { class: "card" },
-        h("div", { class: "row", style: "justify-content:space-between" }, h("span", { class: "kind", text: c.channel }), h("span", { class: `badge ${tone[c.status] ?? "v"}`, text: c.status.replace("_", " ") })),
+        h("div", { class: "row", style: "justify-content:space-between" }, h("span", { class: "kind", text: c.format ? `${c.channel} · ${c.format.replace("_", " ")}` : c.channel }), h("span", { class: `badge ${tone[c.status] ?? "v"}`, text: c.status.replace("_", " ") })),
         h("h3", { style: "margin:6px 0", text: c.title }),
         h("div", { class: "muted", text: c.scheduled_for ? when(c.scheduled_for) : "Not scheduled" }),
         c.caption ? h("p", { class: "muted", style: "white-space:pre-wrap", text: c.caption.slice(0, 280) }) : null,

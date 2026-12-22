@@ -10,6 +10,8 @@
 import { TASKS, workRoute } from "./work";
 import { telegramHookSecret, bearer, jwtSub, looksLikeLiveJwt, safeEqual, verifyKeystone } from "./auth";
 import { Approvals, type Decision } from "./approvals";
+import { marketingRoute } from "./marketing";
+import { connectionsCall } from "./connections";
 import { ASSETS, pageHeaders } from "./assets";
 import { acceptTerms, erasePerson, exportPerson, LEGAL, retention, termsStatus } from "./legal";
 import { createDraft, getDesign, saveDesign, setStatus, simulate, toTemplate } from "./builder";
@@ -281,6 +283,11 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
   }
 
   if (!a) return method === "GET" ? json({ workspace: await crm.workspace() }) : fail(405, "Method not allowed");
+
+  // Marketing module. Comes after the done-for-you check above, so that rule applies to it too.
+  if (a === "marketing" && c.actor !== "automation") {
+    return marketingRoute({ db: c.db, wsId: c.wsId, userId: c.userId, method, body: c.body, agency: !!c.agency || (!c.token && c.actor === "agency"), clientCanEdit: wsRow.client_can_edit === true, connections: (req2) => connectionsCall(c.env, c.wsId, req2) }, rest.slice(1));
+  }
 
   // ── Funnels ──
   if (a === "funnels") {

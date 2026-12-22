@@ -158,7 +158,8 @@ export const ENTITIES: Record<string, Entity> = {
     table: "content_items",
     noun: "content",
     fields: {
-      channel: { type: "string", required: true, oneOf: ["instagram", "facebook", "linkedin", "email", "whatsapp", "blog", "other"] },
+      channel: { type: "string", required: true, oneOf: ["instagram", "facebook", "linkedin", "youtube", "email", "whatsapp", "blog", "other"] },
+      format: { type: "string", oneOf: ["post", "carousel", "faceless_reel", "animated_reel", "clone_reel", "story"] },
       title: { type: "string", required: true, max: 200 },
       caption: { type: "text", max: 5000 },
       media_urls: { type: "urls" },

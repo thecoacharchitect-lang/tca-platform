@@ -79,6 +79,11 @@
 
   // ───────────────────────────── My work ─────────────────────────────
   const WORK_ICON = "M9 11l3 3 8-8M20 12v7H4V5h11";
+  // Which screen each task card opens, and what it says.
+  const TASK_CARDS = {
+    gst_recon: ["gst", "Upload the Tally purchase register and the GSTR-2B file, decide what to chase, and get the vendor emails and the GSTR-3B input credit."],
+    marketing: ["marketing", "Platforms, lead sources and schedule, plus the offers, topics, photos and videos used to make content."],
+  };
   VIEWS.work = async (el) => {
     $("title").textContent = "My work";
     const w = await wsApi("GET", "/work");
@@ -87,10 +92,10 @@
       return;
     }
     el.replaceChildren(h("div", { class: "grid" }, w.tasks.map((t) =>
-      h("button", { class: "card pick", type: "button", style: "display:block;width:100%;text-align:left;font:inherit;color:inherit", onclick: () => T.go("gst") },
+      h("button", { class: "card pick", type: "button", style: "display:block;width:100%;text-align:left;font:inherit;color:inherit", onclick: () => T.go(TASK_CARDS[t.key]?.[0] ?? "work") },
         h("div", { class: "kind", text: "Task" }),
         h("h3", { style: "margin-top:6px", text: t.name }),
-        h("p", { class: "muted", text: "Upload the Tally purchase register and the GSTR-2B file, decide what to chase, and get the vendor emails and the GSTR-3B input credit." }),
+        h("p", { class: "muted", text: TASK_CARDS[t.key]?.[1] ?? "" }),
         h("span", { class: `badge ${t.can_work ? "v" : "g"}`, text: t.can_work ? "You can work on this" : "View only" })))));
   };
 
