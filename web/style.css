@@ -174,3 +174,25 @@ tr.click{cursor:pointer}tr.click:hover td{background:#F7F3FF}
 [hidden] { display: none !important; }
 @media (max-width:760px){.wrap table{min-width:600px}}
 .btn.danger{color:#B42318;border-color:#F4C7C3;background:#FFF5F4}
+/* Task modules: My work, GST reconciliation, Team */
+.hi{display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;padding:0;margin-left:6px;border-radius:50%;border:1px solid var(--violet);background:#fff;color:var(--violet);font:600 11px/1 Inter,sans-serif;cursor:help;vertical-align:middle}
+.hi:hover,.hi[aria-expanded="true"]{background:var(--violet);color:#fff}
+#pop{position:absolute;z-index:70;max-width:320px;padding:10px 12px;border-radius:12px;background:#1E1450;color:#fff;font-size:13px;line-height:1.5;white-space:pre-line;box-shadow:0 14px 30px -10px rgba(30,20,80,.6);font-weight:400}
+#pop[hidden]{display:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.gdrops{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin:14px 0}
+.gdrop{display:flex;flex-direction:column;gap:6px;padding:18px;border-radius:16px;border:2px dashed #CFC6F3;background:#FAF9FE;cursor:pointer;position:relative}
+.gdrop:hover,.gdrop:focus-within{border-color:var(--violet2)}.gdrop.done{border-style:solid;border-color:var(--ok)}
+.gtag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:6px;white-space:nowrap}
+.gtag.t-missing,.gtag.t-tax,.gtag.t-rcm,.gtag.t-gstin{background:#FDECEA;color:#B42318}
+.gtag.t-notbooked,.gtag.t-format{background:#FEF3E2;color:#B25E09}
+.gtag.t-timing{background:#E6F4FB;color:#0369A1}
+.gdec{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.gmono{font-family:ui-monospace,Menlo,monospace;font-size:12px;font-variant-numeric:tabular-nums}
+.gr{text-align:right}
+.gwarn{color:#B25E09;font-size:12.5px}
+.gcard{padding:12px 14px;border-radius:14px;border:1px solid var(--line);background:#fff}
+.gcard.gdone,.glist li.gdone{opacity:.6}
+.gpre{white-space:pre-wrap;font:13px/1.5 ui-monospace,Menlo,monospace;background:#FAF9FE;border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0 0}
+.glist{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.glist li{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#fff}

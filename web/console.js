@@ -201,7 +201,8 @@
     } catch (err) { toast(err.message); }
   }
 
-  const ROLE_LABEL = { owner: "Owner (client)", approver: "Approver (client)", viewer: "Viewer (client)", account_manager: "Account manager (agency)", builder: "Builder (agency)" };
+  const TASK_NAMES = { gst_recon: "GST reconciliation" };
+  const ROLE_LABEL = { owner: "Owner (client)", approver: "Approver (client)", viewer: "Viewer (client)", account_manager: "Account manager (agency)", builder: "Builder (agency)", user: "Task user (client)" };
 
   // Client details: name, address, plan, currency, time zone.
   function details(w) {
@@ -225,7 +226,7 @@
   async function workspace(w) {
     openDrawer(h("p", { class: "muted", text: "Loading…" }));
     try {
-      const [{ items: members }, { items: funnels }, packs] = await Promise.all([api("GET", `/workspaces/${w.id}/members`), api("GET", `/workspaces/${w.id}/funnels`), S.packs.length ? { items: S.packs } : api("GET", "/packs")]);
+      const [{ items: members }, { items: funnels }, { items: mods }, packs] = await Promise.all([api("GET", `/workspaces/${w.id}/members`), api("GET", `/workspaces/${w.id}/funnels`), api("GET", `/workspaces/${w.id}/modules`), S.packs.length ? { items: S.packs } : api("GET", "/packs")]);
       S.packs = packs.items;
       const email = h("input", { type: "email", required: true, placeholder: "client@example.com", "aria-label": "Email" });
       const role = h("select", { "aria-label": "Role" }, ["owner", "approver", "viewer", "account_manager"].map((r) => h("option", { value: r, text: ROLE_LABEL[r] })));
@@ -264,6 +265,16 @@
             e.target.replaceWith(items.length ? h("ul", { style: "max-height:220px;overflow:auto" }, items.slice(0, 50).map((a) => h("li", { text: `${new Date(a.at).toLocaleString("en-IN")} · ${a.actor_kind} · ${a.action}${a.target ? " · " + a.target : ""}` }))) : h("p", { class: "muted", text: "Nothing logged yet." }));
           } catch (err) { toast(err.message); }
         } }, "Show activity log"),
+        h("h3", { style: "margin-top:16px", text: "Task modules" }),
+        h("p", { class: "muted", text: "Switch a task on for this client. Each task includes the owners plus 2 users. Add extra users as an upgrade." }),
+        ...Object.entries(TASK_NAMES).map(([key, name]) => {
+          const on = mods.find((m) => m.task_key === key), extra = h("input", { type: "number", min: "0", max: "50", value: String(on ? on.extra_users : 0), "aria-label": `Extra users for ${name}`, style: "width:70px", disabled: on ? null : true });
+          const save = async (enabled) => { try { await api("PUT", `/workspaces/${w.id}/modules`, { tasks: [{ key, enabled, extra_users: Math.max(0, parseInt(extra.value, 10) || 0) }] }); toast(enabled ? `${name} saved` : `${name} off`); workspace(w); } catch (err) { toast(err.message); } };
+          return h("div", { class: "row", style: "gap:8px;margin:6px 0" }, h("b", { text: name }), h("span", { class: "badge " + (on ? "v" : "g"), text: on ? "On" : "Off" }),
+            h("label", { class: "muted" }, "Extra users "), extra,
+            h("button", { class: on ? "btn small" : "btn small primary", type: "button", onclick: () => save(true) }, on ? "Save seats" : "Turn on"),
+            on ? h("button", { class: "btn small", type: "button", onclick: () => save(false) }, "Turn off") : null);
+        }),
         h("h3", { style: "margin-top:16px", text: "Client can edit" }),
         h("p", { class: "muted", text: w.client_can_edit ? "On: the client can add and import contacts, move records and add notes themselves." : "Off (done-for-you): the client sees everything, approves, ticks off tasks and raises change requests. Your agency team and automations do the rest from the dashboard." }),
         h("button", { class: w.client_can_edit ? "btn small" : "btn small primary", type: "button", onclick: async () => {

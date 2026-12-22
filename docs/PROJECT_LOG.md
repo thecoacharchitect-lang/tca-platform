@@ -151,3 +151,22 @@ Decisions and progress, newest first.
 **Decisions**
 - Built on Keystone's stack (Cloudflare Workers + Supabase), as a separate Worker. Keystone runs the automations; this platform keeps the client records.
 - Automations write as `actor = automation` and cannot delete records.
+
+## 2026-12-22 · Sprint 11 built: task modules, team access, GST reconciliation with history (local only)
+
+**Done**
+- Migration `0014_work_access_recon.sql` (not applied): role `user`, per-task access, seat limits, GST runs, per-decision rows with "changed by", final Excel and PDF stored per client. Checked on local Postgres: 46 pass, 0 fail.
+- Worker API: `/work`, `/team`, `/recon/runs` (autosave, finish, files) and admin `/admin/workspaces/:id/modules`. 9 new tests, 120 passing in total.
+- Dashboard: My work, GST reconciliation (upload, decisions, emails, Tally fixes, 3B working, History) and Team (owners, people, tasks, seat use). Help balloons, Done/Pending lists.
+- Checked in a browser with the real Kemtech Oct-26 files as task user, owner and owner without the task. Totals match the standalone page (IGST claim 1,01,631.69).
+
+**Decisions**
+- Owners (max 2, equal rights) see everything and only view user decisions. Task users see only their tasks and that task's History. Each module includes owners + 2 users; extra seats are an upgrade.
+- Last owner cannot be removed; every decision and Done mark records who and when; access is enforced in the database.
+
+**Known limits**
+- Console: Task modules section in the client drawer switches a task on or off and sets extra users.
+- Spreadsheet libraries are bundled with the Worker (about 1.5 MB of assets).
+
+**Waiting on Pankaj**
+- Approval to apply migration 0014 to staging and for a staging release. Nothing has been applied or released.

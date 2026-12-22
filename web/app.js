@@ -116,6 +116,7 @@
   // Menu as in the approved dashboard design. Inbox needs messaging, which comes later.
   const MENU = [
     ["journey", "Journey", "M3 12h4l3-8 4 16 3-8h4"],
+    ["work", "My work", "M9 11l3 3 8-8M20 12v7H4V5h11"],
     ["contacts", "Contacts", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21c0-4 3-7 7-7s7 3 7 7M17 4a4 4 0 0 1 0 8M22 21c0-3-2-6-5-7"],
     ["pipelines", "Pipelines", "M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v6h-4z"],
     ["inbox", "Inbox", "M4 4h16v12H8l-4 4z", true],
@@ -126,11 +127,17 @@
     ["automations", "Automations", "M13 2 4 14h7l-1 8 9-12h-7z"],
     ["reports", "Reports", "M4 20V10M10 20V4M16 20v-7M22 20H2"],
     ["requests", "Change requests", "M12 5v14M5 12h14"],
+    ["team", "Team", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21c0-4 3-7 7-7s7 3 7 7M19 8v6M16 11h6"],
     ["settings", "Settings", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M4 12h2M18 12h2M12 4v2M12 18v2"],
   ];
+  // A task user only sees their own work. Only owners and the agency manage the team.
+  const isTaskUser = () => S.ws?.my_role === "user" && !consoleMode();
+  const canTeam = () => isAgency() || S.ws?.my_role === "owner";
+  const menuItems = () => (isTaskUser() ? MENU.filter(([k]) => k === "work") : MENU.filter(([k]) => k !== "team" || canTeam()));
+  const firstView = () => (isTaskUser() ? "work" : "journey");
   // People and companies share the Contacts menu item.
   const PEOPLE = [["contacts", "People"], ["companies", "Companies"]];
-  const menuKey = (v) => (PEOPLE.some(([k]) => k === v) ? "contacts" : v);
+  const menuKey = (v) => (PEOPLE.some(([k]) => k === v) ? "contacts" : v === "gst" ? "work" : v);
   const peopleTabs = (cur) => h("div", { class: "row", role: "tablist", style: "margin-bottom:14px;flex-wrap:wrap" }, PEOPLE.map(([k, label]) =>
     h("button", { class: `btn small${k === cur ? " primary" : ""}`, type: "button", role: "tab", "aria-selected": String(k === cur), onclick: () => k !== cur && go(k) }, label)));
   const due = (t) => (t.due_at ? new Date(t.due_at) : null);
@@ -140,13 +147,14 @@
   const canEdit = () => S.ws?.client_can_edit === true || isAgency();
 
   function renderMenu(pending) {
-    $("menu").replaceChildren(...MENU.map(([key, label, d, soon]) => soon
+    $("menu").replaceChildren(...menuItems().map(([key, label, d, soon]) => soon
       ? h("div", { class: "nav soon", title: "Coming later" }, h("span", { class: "chip" }, icon(d)), h("span", { class: "t", text: label }), h("span", { class: "soonTag t", text: "SOON" }))
       : h("button", { class: `nav${menuKey(S.view) === key ? " on" : ""}`, type: "button", "aria-current": menuKey(S.view) === key ? "page" : null, onclick: () => go(key) },
         h("span", { class: "chip" }, icon(d)), h("span", { class: "t", text: label }),
         key === "approvals" && pending ? h("span", { class: "badge t", text: String(pending) }) : null)));
   }
   async function go(view, opts = {}) {
+    if (isTaskUser() && view !== "work" && view !== "gst") view = "work";
     S.view = view;
     if (phone()) $("gnav").classList.add("mini");
     if (opts.funnel) S.funnel = opts.funnel;
@@ -611,7 +619,7 @@
     $("login").classList.add("hidden");
     $("shell").classList.remove("hidden");
     wsApi("GET", "/approvals").then((r) => { S.pending = r.items.length; renderMenu(S.pending); }).catch(() => {});
-    go("journey");
+    go(firstView());
   }
 
   async function start() {
@@ -635,10 +643,12 @@
       $("wsPick").onchange = (e) => { S.ws = S.wsList.find((w) => w.id === e.target.value); try { localStorage.setItem("tca.ws", S.ws.id); } catch { /* private mode */ } go(S.view); checkTerms(); };
       $("login").classList.add("hidden");
       $("shell").classList.remove("hidden");
-      wsApi("GET", "/approvals").then((r) => { S.pending = r.items.length; renderMenu(S.pending); }).catch(() => {});
-      go("journey");
+      if (!isTaskUser()) wsApi("GET", "/approvals").then((r) => { S.pending = r.items.length; renderMenu(S.pending); }).catch(() => {});
+      go(firstView());
       checkTerms();
     } catch (err) { showLogin(); $("loginMsg").textContent = err.message; }
   }
+  // Hooks for the task screens in work.js.
+  window.TCA = { $, h, icon, S, wsApi, toast, VIEWS, go, fresh: async () => { if (!consoleMode()) await refreshIfNeeded(); }, fileFetch: (sub) => (consoleMode() ? fetch(`/admin/workspaces/${S.ws.id}${sub}`, { headers: { Authorization: `Bearer ${consoleToken()}` } }) : fetch(`/api/w/${S.ws.id}${sub}`, { headers: { Authorization: `Bearer ${S.token}` } })) };
   start();
 })();

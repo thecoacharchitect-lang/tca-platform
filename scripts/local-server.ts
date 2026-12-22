@@ -83,7 +83,16 @@ async function seed() {
   if (process.env.AGENCY_DEMO) await asAdmin(w, "POST", `/admin/workspaces/${kem}/members`, { user_id: USER_ID, role: "account_manager" });
 }
 
+// WORK_DEMO=1: Demo Exports also has the GST task switched on, with one task user (aaaaaaaa-…-0011).
+async function seedWork() {
+  const kem = (w.db.tables.get("workspaces") ?? []).find((x: any) => x.slug === "exportco")!.id;
+  w.deps.findUser = async (_e: any, email: string) => (email === "accounts@exportco.in" ? "aaaaaaaa-0000-4000-8000-000000000011" : null);
+  await asAdmin(w, "PUT", `/admin/workspaces/${kem}/modules`, { tasks: [{ key: "gst_recon" }] });
+  await asUser(w, "POST", `/api/w/${kem}/team/users`, { email: "accounts@exportco.in", tasks: ["gst_recon"] });
+}
+
 await seed();
+if (process.env.WORK_DEMO) await seedWork();
 createServer(async (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);

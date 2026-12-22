@@ -7,6 +7,7 @@
  *   /keystone/...       Keystone automations writing into a workspace (signed with KEYSTONE_SHARED_SECRET)
  *   /telegram/webhook   the client Telegram bot
  */
+import { TASKS, workRoute } from "./work";
 import { telegramHookSecret, bearer, jwtSub, looksLikeLiveJwt, safeEqual, verifyKeystone } from "./auth";
 import { Approvals, type Decision } from "./approvals";
 import { ASSETS, pageHeaders } from "./assets";
@@ -167,11 +168,14 @@ const noContent = () => new Response(null, { status: 204, headers: { "Cache-Cont
 
 const MAX_BODY = 256 * 1024;
 
-async function readBody(req: Request): Promise<string> {
+/** GST reconciliation uploads carry a month's parsed invoices and the final files, so they get a bigger limit. */
+const MAX_BODY_RECON = 14 * 1024 * 1024;
+
+async function readBody(req: Request, max = MAX_BODY): Promise<string> {
   const len = Number(req.headers.get("Content-Length") ?? "0");
-  if (len > MAX_BODY) throw new ValidationError(["body is too large"]);
+  if (len > max) throw new ValidationError(["body is too large"]);
   const text = await req.text();
-  if (text.length > MAX_BODY) throw new ValidationError(["body is too large"]);
+  if (text.length > max) throw new ValidationError(["body is too large"]);
   return text;
 }
 
@@ -201,7 +205,7 @@ const WORKSPACE_FIELDS: Record<string, Field> = {
   brand: { type: "json" },
 };
 
-const ROLES = ["owner", "approver", "viewer", "builder", "account_manager"] as const;
+const ROLES = ["owner", "approver", "viewer", "builder", "account_manager", "user"] as const;
 
 const MEMBER_FIELDS: Record<string, Field> = {
   user_id: { type: "uuid", required: true },
@@ -248,6 +252,21 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
   const engine = () => new FunnelEngine(c.db, c.outbox, c.deps.timers(c.env), c.wsId, c.actor);
   const approvals = () => new Approvals(c.actor === "automation" || !c.token ? c.deps.serviceDb(c.env) : c.db, c.wsId, c.outbox, c.bot, c.deps.serviceDb(c.env));
   const [a, b, d] = rest;
+  // Task modules, the client's team and GST reconciliation history. Open to clients even when "client can edit" is off,
+  // because who may do what inside them is decided by the task rules (see work.ts and migration 0014).
+  if (c.actor !== "automation" && (a === "work" || a === "team" || a === "recon")) {
+    const res = await workRoute(
+      {
+        db: c.db, svc: c.deps.serviceDb(c.env), wsId: c.wsId, userId: c.userId, method, body: c.body,
+        agency: !!c.agency || (!c.token && c.actor === "agency"),
+        lookupEmail: async (id) => (await c.deps.lookupUser(c.env, id))?.email ?? null,
+        findUser: (email) => c.deps.findUser(c.env, email),
+        inviteUser: (email) => c.deps.inviteUser(c.env, email),
+      },
+      rest,
+    );
+    if (res) return res;
+  }
   // Approvals are the client's decision: agency people see them but don't decide them.
   if (((c.token && c.agency) || (!c.token && c.actor === "agency")) && a === "approvals" && method !== "GET") return fail(403, "Approvals are your client's decision. They approve from their dashboard or Telegram.");
   // Done-for-you: unless the agency switched "Client can edit" on, client people only see, approve and ask.
@@ -729,6 +748,25 @@ async function adminRoute(env: Env, deps: Deps, req: Request, parts: string[], u
       await db.deleteWhere("telegram_links", { workspace_id: wsId, user_id: userId });
       return json({ removed: true });
     }
+    // Which task modules a client has (not the CRM "tasks" above), and extra user seats per task (agency only).
+    if (sub[0] === "modules" && sub.length === 1) {
+      if (method === "GET") return json({ items: await db.select("workspace_tasks", { workspace_id: wsId }) });
+      if (method === "PUT") {
+        const raw = (await body()) as Row;
+        const list = Array.isArray(raw?.tasks) ? raw.tasks : null;
+        if (!list) throw new ValidationError(["tasks must be a list"]);
+        for (const t of list as Row[]) {
+          const key = typeof t?.key === "string" ? t.key : "";
+          if (!TASKS[key]) throw new ValidationError([`unknown task: ${key}`]);
+          if (t.enabled === false) { await db.deleteWhere("workspace_tasks", { workspace_id: wsId, task_key: key }); continue; }
+          const extra = Number.isInteger(t.extra_users) && t.extra_users >= 0 && t.extra_users <= 50 ? (t.extra_users as number) : 0;
+          const [had] = await db.updateWhere("workspace_tasks", { workspace_id: wsId, task_key: key }, { extra_users: extra });
+          if (!had) await db.insert("workspace_tasks", { workspace_id: wsId, task_key: key, extra_users: extra });
+        }
+        return json({ items: await db.select("workspace_tasks", { workspace_id: wsId }) });
+      }
+      return fail(405, "Method not allowed");
+    }
     if (sub[0] === "invite" && sub.length === 1 && method === "POST") {
       const data = validate({ email: { type: "email", required: true }, role: { type: "string", required: true, oneOf: ROLES } }, await body());
       const userId = await userFor(env, deps, String(data.email));
@@ -923,7 +961,7 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
         const [me] = await db.select("workspace_members", { workspace_id: wsId, user_id: userId ?? "" }, { limit: 1 });
         const agency = me ? AGENCY_ROLES.includes(me.role) : await isAgencyAdmin(db, userId);
         const res = await workspaceRoute(
-          { env, deps, db, wsId, actor: agency ? "agency" : "user", userId, url, method, body: async () => parseJson(await readBody(req)), outbox, bot: makeBot(env, deps, outbox), token, headers: req.headers, agency },
+          { env, deps, db, wsId, actor: agency ? "agency" : "user", userId, url, method, body: async () => parseJson(await readBody(req, parts[3] === "recon" ? MAX_BODY_RECON : MAX_BODY)), outbox, bot: makeBot(env, deps, outbox), token, headers: req.headers, agency },
           parts.slice(3),
         );
         // Every change made from the dashboard is logged with who made it, so agency work on a client's behalf is visible.
