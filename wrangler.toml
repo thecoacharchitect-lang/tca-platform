@@ -9,7 +9,7 @@
 name = "tca-platform"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
-compatibility_flags = ["nodejs_compat"]
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]   # lets this Worker call Keystone, a Worker on the same workers.dev address
 
 [env.staging]
 name = "tca-platform-staging"
