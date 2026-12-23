@@ -184,3 +184,16 @@ My work > Marketing > Connections. Keystone connects and keeps every credential 
 docs/CLIENT_CONNECTIONS.md); the platform asks it with a signed call and stores nothing
 (src/connections.ts). Client sees status and instructions; only the agency changes them.
 Needs KEYSTONE_URL and KEYSTONE_SHARED_SECRET, and Keystone's migration 0003. No TCA migration.
+
+## 2026-12-23 · Marketing: calendar, approval, posting, image maker, leads, reports (local only, not live)
+- Approved by the owner: (1) with "Client can edit" off, the client may still approve marketing posts or ask for changes;
+  (2) a second schedule, every 15 minutes, publishes due approved posts and reads keyword comments.
+- Needs migration `0016_marketing_calendar.sql` and the matching Keystone publish/comments actions before it can go live.
+- Not tested against real Meta, LinkedIn, Supabase storage or Telegram. Not built: video making, AI text, comment auto-reply,
+  AI caller, YouTube posting, LinkedIn comments.
+- Later the same day, at the owner's request ("everything autonomous"): content engine (`src/generate.ts`, `src/render.ts`):
+  daily planning and writing, rewrites on change requests, images via Cloudflare Browser Rendering, auto-send for
+  approval. Needs secret `ANTHROPIC_API_KEY` and the `BROWSER` binding. Tested with a stand-in writer and drawer only.
+- Writing budget (owner's decision): $5 per client per month, $7 with agency approval for that month (`src/budget.ts`,
+  table `marketing_usage`, Report tab). A failed rewrite or slide draft is tried once only.
+- Client Connect buttons (Meta, LinkedIn, Drive sign-in): built and tested with stand-ins; not live. See Keystone docs/CLIENT_CONNECTIONS.md.

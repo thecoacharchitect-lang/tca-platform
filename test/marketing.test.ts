@@ -147,6 +147,19 @@ describe("Connected accounts", () => {
     expect(calls.map((c) => c.body.action)).toEqual(["list"]);
   });
 
+  it("the account owner can press Connect, even done-for-you; the agency cannot do it for them", async () => {
+    await module_(true);
+    await canEdit(false);
+    await giveTask();
+    const calls = keystone(200, { url: "https://www.facebook.com/dialog" });
+    const r = await api(USER_ID, "POST", "/marketing/connections", { action: "connect", app: "facebook", back: "https://evil.example" });
+    expect(r.body.url).toBe("https://www.facebook.com/dialog");
+    expect(calls[0].body).toMatchObject({ action: "connect", app: "facebook", workspace_id: ws });
+    expect(calls[0].body.back).toMatch(new RegExp(`/app\\?open=connections&ws=${ws}$`));
+    expect(calls[0].body.back).not.toContain("evil");
+    expect((await agency("POST", "/marketing/connections", { action: "connect", app: "facebook" })).status).toBe(403);
+  });
+
   it("the agency saves through a signed call, always for the workspace being viewed", async () => {
     await module_(true);
     const calls = keystone();

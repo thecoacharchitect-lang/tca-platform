@@ -637,14 +637,18 @@
       const { items } = await api("GET", "/me/workspaces");
       S.wsList = items;
       if (!items.length) { $("login").classList.remove("hidden"); $("loginMsg").textContent = "Your account isn't linked to a workspace yet. Ask your agency."; return; }
-      const saved = localStorage.getItem("tca.ws");
+      // Coming back from a Connect sign-in: the same business, straight to its connections.
+      const query = new URLSearchParams(location.search), back = query.get("open") === "connections";
+      if (back) history.replaceState(null, "", "/app");
+      const saved = (back && query.get("ws")) || localStorage.getItem("tca.ws");
       S.ws = items.find((w) => w.id === saved) || items[0];
       $("wsPick").replaceChildren(...items.map((w) => h("option", { value: w.id, selected: w.id === S.ws.id ? true : null, text: w.access === "agency" ? `${w.name} (managing)` : w.name })));
       $("wsPick").onchange = (e) => { S.ws = S.wsList.find((w) => w.id === e.target.value); try { localStorage.setItem("tca.ws", S.ws.id); } catch { /* private mode */ } go(S.view); checkTerms(); };
       $("login").classList.add("hidden");
       $("shell").classList.remove("hidden");
       if (!isTaskUser()) wsApi("GET", "/approvals").then((r) => { S.pending = r.items.length; renderMenu(S.pending); }).catch(() => {});
-      go(firstView());
+      if (back) window.TCA.openConnections = true;
+      go(back ? "marketing" : firstView());
       checkTerms();
     } catch (err) { showLogin(); $("loginMsg").textContent = err.message; }
   }

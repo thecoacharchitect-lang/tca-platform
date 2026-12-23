@@ -17,5 +17,8 @@
     "typescript": "^5.9.3",
     "vitest": "^2.1.9",
     "wrangler": "^4.173.1"
+  },
+  "dependencies": {
+    "@cloudflare/puppeteer": "^1.4.0"
   }
 }

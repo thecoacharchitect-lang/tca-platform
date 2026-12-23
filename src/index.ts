@@ -12,6 +12,9 @@ import { telegramHookSecret, bearer, jwtSub, looksLikeLiveJwt, safeEqual, verify
 import { Approvals, type Decision } from "./approvals";
 import { marketingRoute } from "./marketing";
 import { connectionsCall } from "./connections";
+import { publishDue, captureLeads, keystonePublish } from "./publish";
+import { planContent, produceContent, claudeWriter } from "./generate";
+import { browserDraw } from "./render";
 import { ASSETS, pageHeaders } from "./assets";
 import { acceptTerms, erasePerson, exportPerson, LEGAL, retention, termsStatus } from "./legal";
 import { createDraft, getDesign, saveDesign, setStatus, simulate, toTemplate } from "./builder";
@@ -29,6 +32,9 @@ import { report, upsertMetrics } from "./reports";
 export { FunnelTimer } from "./runtime";
 
 export interface Env {
+  /** Writes marketing content (secret) and draws its images (Browser Rendering binding). */
+  ANTHROPIC_API_KEY?: string;
+  BROWSER?: unknown;
   ENVIRONMENT: string;
   SUPABASE_URL: string;
   SUPABASE_ANON_KEY: string;
@@ -172,6 +178,19 @@ const MAX_BODY = 256 * 1024;
 
 /** GST reconciliation uploads carry a month's parsed invoices and the final files, so they get a bigger limit. */
 const MAX_BODY_RECON = 14 * 1024 * 1024;
+const MAX_BODY_CREATIVE = 3 * 1024 * 1024;
+
+/** Finished creatives go to the public "marketing" bucket: the social networks fetch them by link. */
+async function uploadCreative(env: Env, path: string, jpeg: Uint8Array): Promise<string> {
+  const base = env.SUPABASE_URL.replace(/\/+$/, "");
+  const res = await fetch(`${base}/storage/v1/object/marketing/${path}`, {
+    method: "POST",
+    headers: { apikey: env.SUPABASE_SERVICE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}`, "Content-Type": "image/jpeg" },
+    body: jpeg,
+  });
+  if (!res.ok) throw new DbError("The image could not be stored", 502);
+  return `${base}/storage/v1/object/public/marketing/${path}`;
+}
 
 async function readBody(req: Request, max = MAX_BODY): Promise<string> {
   const len = Number(req.headers.get("Content-Length") ?? "0");
@@ -273,7 +292,11 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
   if (((c.token && c.agency) || (!c.token && c.actor === "agency")) && a === "approvals" && method !== "GET") return fail(403, "Approvals are your client's decision. They approve from their dashboard or Telegram.");
   // Done-for-you: unless the agency switched "Client can edit" on, client people only see, approve and ask.
   if (c.token && method !== "GET" && wsRow.client_can_edit !== true) {
-    const allowed = a === "approvals" || a === "terms" || a === "telegram" || (a === "requests" && method === "POST") || (a === "contacts" && d === "erase") || (a === "tasks" && !!b && !d && method === "PATCH");
+    const allowed = a === "approvals" || a === "terms" || a === "telegram" || (a === "requests" && method === "POST") || (a === "contacts" && d === "erase") || (a === "tasks" && !!b && !d && method === "PATCH") ||
+      // Approving marketing content is the client's decision, like any approval.
+      (a === "marketing" && b === "posts" && rest.length === 4 && rest[3] === "decide" && method === "POST") ||
+      // Connecting their own accounts: marketing.ts allows a client person only "connect".
+      (a === "marketing" && b === "connections" && rest.length === 2 && method === "POST");
     if (!allowed && !c.agency) return fail(403, "Your agency takes care of this for you. Raise a change request if something should change.");
     if (a === "tasks" && !c.agency) {
       const patch = ((await c.body()) ?? {}) as Row;
@@ -286,7 +309,7 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
 
   // Marketing module. Comes after the done-for-you check above, so that rule applies to it too.
   if (a === "marketing" && c.actor !== "automation") {
-    return marketingRoute({ db: c.db, wsId: c.wsId, userId: c.userId, method, body: c.body, agency: !!c.agency || (!c.token && c.actor === "agency"), clientCanEdit: wsRow.client_can_edit === true, connections: (req2) => connectionsCall(c.env, c.wsId, req2) }, rest.slice(1));
+    return marketingRoute({ db: c.db, svc: c.deps.serviceDb(c.env), upload: (path, jpeg) => uploadCreative(c.env, path, jpeg), wsId: c.wsId, userId: c.userId, method, body: c.body, agency: !!c.agency || (!c.token && c.actor === "agency"), clientCanEdit: wsRow.client_can_edit === true, connections: (req2) => connectionsCall(c.env, c.wsId, req2.action === "connect" ? { ...req2, business: wsRow.name, back: `${(c.env.APP_URL || c.url.origin).replace(/\/+$/, "")}/app?open=connections&ws=${c.wsId}` } : req2) }, rest.slice(1));
   }
 
   // ── Funnels ──
@@ -968,7 +991,7 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
         const [me] = await db.select("workspace_members", { workspace_id: wsId, user_id: userId ?? "" }, { limit: 1 });
         const agency = me ? AGENCY_ROLES.includes(me.role) : await isAgencyAdmin(db, userId);
         const res = await workspaceRoute(
-          { env, deps, db, wsId, actor: agency ? "agency" : "user", userId, url, method, body: async () => parseJson(await readBody(req, parts[3] === "recon" ? MAX_BODY_RECON : MAX_BODY)), outbox, bot: makeBot(env, deps, outbox), token, headers: req.headers, agency },
+          { env, deps, db, wsId, actor: agency ? "agency" : "user", userId, url, method, body: async () => parseJson(await readBody(req, parts[3] === "recon" ? MAX_BODY_RECON : parts[3] === "marketing" && parts[6] === "creative" ? MAX_BODY_CREATIVE : MAX_BODY)), outbox, bot: makeBot(env, deps, outbox), token, headers: req.headers, agency },
           parts.slice(3),
         );
         // Every change made from the dashboard is logged with who made it, so agency work on a client's behalf is visible.
@@ -1037,6 +1060,16 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
   }
 }
 
+const PUBLISH_CRON = "*/15 * * * *";
+
+/** The content engine's tools. Without the key or the browser, that part simply does not run. */
+const engine = (env: Env) => ({
+  db: defaultDeps.serviceDb(env),
+  write: env.ANTHROPIC_API_KEY ? claudeWriter(env.ANTHROPIC_API_KEY) : undefined,
+  draw: env.BROWSER ? browserDraw(env.BROWSER) : undefined,
+  upload: (path: string, jpeg: Uint8Array) => uploadCreative(env, path, jpeg),
+});
+
 export default {
   fetch: (req: Request, env: Env) => handle(req, env),
   /** Retries of Keystone calls (1, 5 and 30 minutes after a failure). */
@@ -1047,9 +1080,19 @@ export default {
       msg.ack();
     }
   },
-  /** Once a day at 19:00 IST: the Telegram daily summary, then deleting workspaces whose 30 days after closing are over. */
-  async scheduled(_event: ScheduledController, env: Env) {
+  /**
+   * Every 15 minutes: publish approved posts whose time has come, then read keyword comments.
+   * Once a day at 19:00 IST: approval reminders, the Telegram daily summary, then deleting workspaces whose 30 days after closing are over.
+   */
+  async scheduled(event: ScheduledController, env: Env) {
+    if (event.cron === PUBLISH_CRON) {
+      await publishDue(defaultDeps.serviceDb(env), keystonePublish(env));
+      await captureLeads(defaultDeps.serviceDb(env), keystonePublish(env));
+      return void (await produceContent(engine(env)));
+    }
     const outbox = makeOutbox(env, defaultDeps);
+    await planContent(engine(env));
+    await makeBot(env, defaultDeps, outbox).approvalReminders();
     await makeBot(env, defaultDeps, outbox).dailySummary();
     await purgeClosed(defaultDeps.serviceDb(env));
     await retention(defaultDeps.serviceDb(env));

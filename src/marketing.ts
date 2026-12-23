@@ -9,10 +9,11 @@
 import type { Db, Row } from "./db";
 import { ValidationError, validate, type Field } from "./schema";
 import { canView, canWork, who } from "./work";
+import { calendarRoute } from "./calendar";
 
 export const TASK = "marketing";
 export const PLATFORMS = { instagram: "Instagram", facebook: "Facebook", linkedin: "LinkedIn", youtube: "YouTube Shorts" } as const;
-export const FORMATS = { post: "Post", carousel: "Carousel", faceless_reel: "Faceless reel", animated_reel: "Animated reel", clone_reel: "Clone reel", story: "Story" } as const;
+export const FORMATS = { post: "Post", carousel: "Carousel", faceless_reel: "Faceless reel", animated_reel: "Animated reel", clone_reel: "Clone reel", story: "Story", motion_reel: "Motion graphics reel", animated_post: "Animated post", document: "Document post", text: "Text post", short: "Short", long_video: "Long video" } as const;
 export const STEPS = { plan: "Monthly plan", creation: "Creating content", approval: "Client approval", posting: "Posting", capture: "Lead capture", reply: "Reply and qualify", followup: "Follow-up", closing: "Closing", report: "Reports" } as const;
 export const SOURCES = { comments: "Comments", messages: "Direct messages", whatsapp: "WhatsApp", website: "Website form", imported: "Imported list" } as const;
 export const MODES = ["auto", "manual", "off"] as const;
@@ -28,6 +29,7 @@ export interface Settings {
   steps: Record<Keys<typeof STEPS>, (typeof MODES)[number]>;
   sources: Record<Keys<typeof SOURCES>, { on: boolean; funnel: string }>;
   hot_lead: Keys<typeof HANDLERS>;
+  keywords: string;
   brand: { tagline: string; colours: string; fonts: string; tone: string; languages: string; audience: string; avoid: string; claims: string };
   contacts: { approver: string; lead_whatsapp: string; closer: string };
   quantities: Record<Keys<typeof FORMATS>, number>;
@@ -44,6 +46,7 @@ export function defaults(): Settings {
     steps: each(STEPS, (k) => (k === "closing" ? "manual" : "auto") as (typeof MODES)[number]),
     sources: each(SOURCES, () => ({ on: false, funnel: "" })),
     hot_lead: "client_team",
+    keywords: "",
     brand: { tagline: "", colours: "", fonts: "", tone: "", languages: "", audience: "", avoid: "", claims: "" },
     contacts: { approver: "", lead_whatsapp: "", closer: "" },
     quantities: each(FORMATS, () => 0),
@@ -97,6 +100,7 @@ function check(path: string, v: unknown, funnelKeys: string[]): string | null {
   const [group, , leaf] = path.split(".");
   const name = path.split(".").pop()!;
   if (path === "hot_lead") return oneOf(v, Object.keys(HANDLERS));
+  if (path === "keywords") return text(v, 500);
   if (group === "steps") return oneOf(v, MODES);
   if (group === "quantities") return int(v, 0, 300);
   if (group === "mix") return int(v, 0, 100);
@@ -137,6 +141,9 @@ const LIBRARY = { items: { table: "marketing_items", fields: ITEM_FIELDS, yesNo:
 export interface MarketingCtx {
   /** The caller's own database access (row-level security applies). */
   db: Db;
+  /** System access, for calendar and lead writes after the checks here. */
+  svc: Db;
+  upload: (path: string, jpeg: Uint8Array) => Promise<string>;
   wsId: string;
   userId: string | null;
   method: string;
@@ -185,16 +192,28 @@ export async function marketingRoute(x: MarketingCtx, rest: string[]): Promise<R
     });
   }
 
-  // Connected accounts: the client sees the status and what to do; only the agency changes them.
+  if (a === "posts" || a === "leads" || a === "report" || a === "budget") {
+    const settings = current(await stored());
+    const res = await calendarRoute({ db: x.db, svc: x.svc, wsId: x.wsId, userId: x.userId, method: x.method, body: x.body, agency: x.agency, canPlan: canEditLibrary, canDecide: !x.agency && !!x.userId && canWork(w, TASK), settings, json, upload: x.upload }, rest);
+    if (res) return res;
+  }
+
+  // Connected accounts: a client person presses Connect to sign in; everything else is the agency's.
   if (a === "connections" && !b) {
     if (x.method === "GET") {
       const r = await x.connections({ action: "list" });
       return json(r.data, r.status);
     }
     if (x.method !== "POST") return fail(405, "Method not allowed");
-    if (!x.agency) return fail(403, "Your agency sets this up.");
     const body = (await x.body()) as Row | null;
     const action = String(body?.action ?? "");
+    if (action === "connect") {
+      // Signing in is for the business owner of those accounts, never the agency on their behalf.
+      if (x.agency || !canWork(w, TASK)) return fail(403, "The account owner presses Connect from their own dashboard.");
+      const r = await x.connections({ action, app: String(body?.app ?? "") });
+      return json(r.data, r.status);
+    }
+    if (!x.agency) return fail(403, "Your agency sets this up.");
     if (!["save", "check", "remove"].includes(action)) return fail(400, "Unknown action");
     const r = await x.connections({ action, app: String(body?.app ?? ""), asset: String(body?.asset ?? "").slice(0, 500) });
     return json(r.data, r.status);

@@ -26,7 +26,8 @@
     $("title").textContent = "Marketing";
     const ws = S.ws.id;
     M.d = await wsApi("GET", "/marketing");
-    if (M.ws !== ws) { M.ws = ws; M.tab = null; M.edit = null; }
+    if (M.ws !== ws) { M.ws = ws; M.tab = null; M.edit = null; M.post = null; M.month = null; }
+    if (T.openConnections) { T.openConnections = false; M.tab = "connections"; }
     draw(el);
   };
 
@@ -37,12 +38,204 @@
   }
 
   function draw(el) {
-    const tabs = [M.d.can_setup && ["setup", "Setup"], ["items", "Offers and topics"], ["media", "Photos and videos"], ["connections", "Connections"]].filter(Boolean);
+    const tabs = [["calendar", "Calendar"], ["leads", "Leads"], ["report", "Report"], M.d.can_setup && ["setup", "Setup"], ["items", "Offers and topics"], ["media", "Photos and videos"], ["connections", "Connections"]].filter(Boolean);
     if (!tabs.some(([k]) => k === M.tab)) M.tab = tabs[0][0];
     const bar = h("div", { class: "row", role: "tablist", style: "margin-bottom:14px" }, tabs.map(([k, label]) =>
-      h("button", { class: `btn small${k === M.tab ? " primary" : ""}`, type: "button", role: "tab", "aria-selected": String(k === M.tab), onclick: () => { M.tab = k; M.edit = null; draw(el); } }, label)));
+      h("button", { class: `btn small${k === M.tab ? " primary" : ""}`, type: "button", role: "tab", "aria-selected": String(k === M.tab), onclick: () => { M.tab = k; M.edit = null; M.post = null; draw(el); } }, label)));
     if (M.tab === "connections") return connections(el, bar);
+    if (LIVE[M.tab]) return loadTab(el, bar, M.tab);
     el.replaceChildren(bar, M.tab === "setup" ? setup(el) : library(el, M.tab));
+  }
+
+  // ── calendar, leads and report: each is read fresh when its tab opens ──
+  const LIVE = { calendar: "/marketing/posts", leads: "/marketing/leads", report: "/marketing/report" };
+  async function loadTab(el, bar, tab) {
+    el.replaceChildren(bar, h("p", { class: "muted", text: "Loading..." }));
+    const ws = S.ws.id, here = () => S.ws.id === ws && M.tab === tab;
+    let data;
+    try { data = await wsApi("GET", LIVE[tab]); } catch (err) { if (here()) el.replaceChildren(bar, h("div", { class: "card" }, h("p", { text: err.message }))); return; }
+    if (here()) el.replaceChildren(bar, ({ calendar, leads, report })[tab](el, data));
+  }
+  // One action against the server, then the tab is read again.
+  const run = async (el, button, method, path, body, done) => {
+    button.disabled = true;
+    try { const r = await wsApi(method, path, body); toast(typeof done === "function" ? done(r) : done); draw(el); } catch (err) { toast(err.message); button.disabled = false; }
+  };
+  const armed = (label, again, fn) => {
+    const b = h("button", { class: "btn small ghost", type: "button", onclick: () => {
+      if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = again; setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = label; } }, 5000); return; }
+      fn(b);
+    } }, label);
+    return b;
+  };
+  const month = (m) => new Date(`${m}-01T00:00:00Z`).toLocaleString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+  const day = (d) => new Date(`${d}T00:00:00Z`).toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+  const TONE = { planned: "g", for_approval: "o", changes: "o", approved: "v", posting: "v", posted: "", failed: "o" };
+
+  // Draws a post's images, stores them, and puts their links on the post.
+  async function makeImages(p, photo, layout) {
+    const slides = await window.TCACreative.make(p, { brand: M.d.settings?.brand, name: S.ws.name.replace(/ \(managing\)$/, ""), photo, layout });
+    const urls = [];
+    for (const image of slides) urls.push((await wsApi("POST", `/marketing/posts/${p.id}/creative`, { image })).url);
+    await wsApi("PATCH", `/marketing/posts/${p.id}`, { media_urls: urls });
+  }
+  async function makeAll(el, button, posts) {
+    button.disabled = true;
+    let made = 0, held = "";
+    const file = M.photo;
+    let photo = null;
+    try { photo = file ? await createImageBitmap(file) : null; } catch { toast("That photo could not be read"); button.disabled = false; return; }
+    for (const [i, p] of posts.entries()) {
+      try { await makeImages(p, photo, i); made++; } catch (err) { held = held || `${p.title}: ${err.message}`; }
+    }
+    toast(held ? `Made ${made} of ${posts.length}. ${held}` : `Made images for ${made} post${made === 1 ? "" : "s"}`);
+    draw(el);
+  }
+  const drawable = (p) => (p.format === "post" || p.format === "carousel") && (p.status === "planned" || p.status === "changes");
+
+  function calendar(el, d) {
+    if (M.post) { const p = d.posts.find((x) => x.id === M.post); if (p) return postForm(el, d, p); M.post = null; }
+    const months = [...new Set(d.posts.map((p) => p.post_date.slice(0, 7)))].sort();
+    const now = new Date().toISOString().slice(0, 7);
+    if (M.month !== "all" && !months.includes(M.month)) M.month = months.find((m) => m >= now) || months[0] || "all";
+    M.vertical = M.vertical || "all";
+    M.status = M.status || "all";
+    const pick = (value, options, set) => { const s = select(options, value); s.style.width = "auto"; s.onchange = () => { set(s.value); draw(el); }; return s; };
+    const filters = h("div", { class: "row", style: "margin-bottom:14px" },
+      pick(M.month, { all: "All months", ...Object.fromEntries(months.map((m) => [m, month(m)])) }, (v) => (M.month = v)),
+      pick(M.vertical, { all: "All channels", ...d.verticals }, (v) => (M.vertical = v)),
+      pick(M.status, { all: "Every status", ...d.statuses }, (v) => (M.status = v)));
+    const shown = d.posts.filter((p) => (M.month === "all" || p.post_date.startsWith(M.month)) && (M.vertical === "all" || p.vertical === M.vertical) && (M.status === "all" || p.status === M.status));
+    const waiting = d.posts.filter((p) => p.status === "for_approval").length;
+    const note = d.can_decide && waiting ? h("p", { style: "margin-bottom:12px;font-weight:600", text: `${waiting} waiting for your approval.` }) : null;
+
+    const chosen = new Map();
+    let tools = null;
+    if (d.can_plan) {
+      const send = h("button", { class: "btn small primary", type: "button", onclick: () => {
+        const ids = [...chosen].filter(([, box]) => box.checked).map(([id]) => id);
+        if (!ids.length) return toast("Tick the posts to send first");
+        run(el, send, "POST", "/marketing/posts/send", { ids }, (r) => r.held.length ? `Sent ${r.sent}. Held ${r.held.length}: ${r.held[0].title} (${r.held[0].why})` : `Sent ${r.sent} for approval`);
+      } }, "Send ticked for approval");
+      const all = h("button", { class: "btn small", type: "button", onclick: () => { const on = [...chosen.values()].some((b) => !b.checked); chosen.forEach((b) => (b.checked = on)); } }, "Tick all shown");
+      const photo = h("input", { type: "file", accept: "image/jpeg,image/png,image/webp", onchange: () => (M.photo = photo.files[0] || null) });
+      M.photo = null;
+      const make = h("button", { class: "btn small", type: "button", onclick: () => {
+        const list = shown.filter((p) => drawable(p) && !p.media_urls?.length);
+        if (!list.length) return toast("No image posts or carousels without images here");
+        makeAll(el, make, list);
+      } }, "Make missing images");
+      tools = h("div", { style: "margin-bottom:14px" }, h("div", { class: "row" }, send, all, make), field("Background photo for the images you make (optional)", photo));
+    }
+
+    const cards = shown.map((p) => {
+      const kids = [
+        h("div", { class: "row", style: "justify-content:space-between" }, h("span", { class: "kind", text: `${day(p.post_date)} · ${d.formats[p.format] || p.format}` }), h("span", { class: `badge ${TONE[p.status]}`, text: d.statuses[p.status] })),
+        h("h3", { style: "margin:6px 0;overflow-wrap:anywhere", text: p.title }),
+        h("div", { class: "muted", text: [d.verticals[p.vertical], p.location, p.season].filter(Boolean).join(" · ") }),
+        h("p", { style: "white-space:pre-wrap;margin-top:8px;overflow-wrap:anywhere", text: p.caption }),
+        (p.media_urls || []).map((u, i) => h("a", { href: u, target: "_blank", rel: "noopener noreferrer", style: "margin-right:10px", text: `Open creative ${p.media_urls.length > 1 ? i + 1 : ""}` })),
+        p.needs && p.status !== "posted" ? h("p", { class: "muted", style: "margin-top:6px", text: `Needed first: ${p.needs}` }) : null,
+        p.status === "changes" && p.feedback ? h("p", { style: "margin-top:6px", text: `Change asked: ${p.feedback}` }) : null,
+        p.error ? h("p", { style: "margin-top:6px;overflow-wrap:anywhere", text: p.error }) : null,
+      ];
+      if (d.can_decide && p.status === "for_approval") {
+        const note = input("", { maxlength: "1000", placeholder: "What should change?" });
+        const yes = h("button", { class: "btn small primary", type: "button", onclick: () => run(el, yes, "POST", `/marketing/posts/${p.id}/decide`, { decision: "approve", updated_at: p.updated_at }, "Approved") }, "Approve");
+        const no = h("button", { class: "btn small", type: "button", onclick: () => run(el, no, "POST", `/marketing/posts/${p.id}/decide`, { decision: "changes", note: note.value, updated_at: p.updated_at }, "Sent back") }, "Ask for changes");
+        kids.push(h("div", { style: "margin-top:10px" }, note), h("div", { class: "row", style: "margin-top:8px" }, yes, no));
+      }
+      if (d.can_plan) {
+        const row = h("div", { class: "row", style: "margin-top:10px" });
+        if (p.status === "planned" || p.status === "changes") { const t = tick("Send", false); chosen.set(p.id, t.box); row.append(t.el); }
+        if (drawable(p)) { const again = h("button", { class: "btn small", type: "button", onclick: () => makeAll(el, again, [p]) }, p.media_urls?.length ? "Make images again" : "Make images"); row.append(again); }
+        if (p.status !== "posted" && p.status !== "posting") row.append(h("button", { class: "btn small", type: "button", onclick: () => { M.post = p.id; draw(el); } }, "Edit"));
+        if (p.status === "approved" || p.status === "failed") row.append(armed("Mark as posted", "Posted by hand?", (b) => run(el, b, "POST", `/marketing/posts/${p.id}/posted`, {}, "Marked as posted")));
+        if (p.status === "failed") { const again = h("button", { class: "btn small", type: "button", onclick: () => run(el, again, "POST", `/marketing/posts/${p.id}/retry`, {}, "Will try again shortly") }, "Try again"); row.append(again); }
+        if (p.status !== "posted" && p.status !== "posting") row.append(armed("Delete", "Delete it?", (b) => run(el, b, "DELETE", `/marketing/posts/${p.id}`, undefined, "Deleted")));
+        kids.push(row);
+      }
+      return h("div", { class: "card", style: "min-width:0" }, ...kids);
+    });
+
+    return h("div", {}, note, filters, tools,
+      shown.length ? h("div", { class: "grid" }, cards) : h("div", { class: "card" }, h("p", { text: d.posts.length ? "Nothing matches these filters." : "No content planned yet." })),
+      d.can_plan ? importBox(el, d) : null);
+  }
+
+  function importBox(el, d) {
+    const vertical = select(d.verticals, "social");
+    const year = number(new Date().getFullYear() + 1, 2025, 2100);
+    const text = input("", { rows: "6", required: true, placeholder: "Copy the rows from your sheet, including the heading row, and paste here" });
+    const add = h("button", { class: "btn small primary", type: "submit" }, "Add to calendar");
+    return h("form", { class: "card", style: "margin-top:16px", onsubmit: (e) => { e.preventDefault(); run(el, add, "POST", "/marketing/posts/import", { vertical: vertical.value, year: Number(year.value), text: text.value }, (r) => `Added ${r.added}${r.skipped ? `, ${r.skipped} already there` : ""}`); } },
+      h("h3", { text: "Add a content plan" }), h("p", { class: "muted", text: "Headings needed: Date, Media type, Hook (or Title). Also read: Location, Topic, Content type, Season or event, CTA, Caption, Needed before posting, Media link." }),
+      field("Which channel is this plan for", vertical), field("Year, when the dates do not show one", year), field("Rows", text), h("div", { style: "margin-top:10px" }, add));
+  }
+
+  function postForm(el, d, p) {
+    const date = input(p.post_date, { type: "date", required: true });
+    const time = input(p.post_time, { type: "time" });
+    const format = select(d.formats, p.format);
+    const title = input(p.title, { required: true, maxlength: "300" });
+    const caption = input(p.caption, { rows: "6", maxlength: "3000" });
+    const media = input((p.media_urls || []).join("\n"), { rows: "3", placeholder: "One https:// link per line. It must open the file directly." });
+    const needs = input(p.needs, { maxlength: "500" });
+    const slides = input((p.slides || []).join("\n"), { rows: "5", placeholder: "Carousel only: one slide per line. Make the images again after a change." });
+    const save = h("button", { class: "btn small primary", type: "submit" }, "Save");
+    const back = () => { M.post = null; draw(el); };
+    return h("form", { class: "card", style: "max-width:640px", onsubmit: async (e) => {
+      e.preventDefault();
+      save.disabled = true;
+      try {
+        await wsApi("PATCH", `/marketing/posts/${p.id}`, { post_date: date.value, post_time: time.value, format: format.value, title: title.value, caption: caption.value, media_urls: media.value.split(/\s+/).filter(Boolean), needs: needs.value, slides: slides.value.split("\n").map((t) => t.trim()).filter(Boolean) });
+        toast("Saved"); back();
+      } catch (err) { toast(err.message); save.disabled = false; }
+    } },
+      h("h3", { text: "Edit post" }), h("p", { class: "muted", text: "Changing what the client saw sends the post back to Planned, so they approve it again." }),
+      field("Date", date), field("Time (empty = the platform's usual time)", time), field("Media type", format), field("Hook or title", title), field("Caption", caption), field("Slide text", slides), field("Creative links", media), field("Still needed (clear when done)", needs),
+      h("div", { class: "row", style: "margin-top:14px" }, save, h("button", { class: "btn small", type: "button", onclick: back }, "Cancel")));
+  }
+
+  function leads(el, d) {
+    const can = d.can_work && (M.d.can_setup || M.d.can_edit_library);
+    const rows = [...d.leads].reverse().map((l) => {
+      const status = select(d.statuses, l.status);
+      status.disabled = !can;
+      status.onchange = () => run(el, status, "PATCH", `/marketing/leads/${l.id}`, { status: status.value }, "Saved");
+      const hot = tick("Ready to buy", l.hot, !can);
+      hot.box.onchange = () => run(el, hot.box, "PATCH", `/marketing/leads/${l.id}`, { hot: hot.box.checked }, "Saved");
+      return h("div", { class: "card", style: "min-width:0" },
+        h("div", { class: "row", style: "justify-content:space-between" }, h("span", { class: "kind", text: `${l.platform} · ${l.location || l.keyword}` }), l.hot ? h("span", { class: "badge o", text: "Ready to buy" }) : null),
+        h("h3", { style: "margin:6px 0;overflow-wrap:anywhere", text: l.name }),
+        h("p", { class: "muted", style: "overflow-wrap:anywhere", text: l.message }),
+        h("div", { class: "muted", text: new Date(l.created_at).toLocaleString() }),
+        field("Status", status), h("div", { style: "margin-top:8px" }, hot.el));
+    });
+    let add = null;
+    if (M.d.can_setup || M.d.can_edit_library) {
+      const platform = select({ instagram: "Instagram", facebook: "Facebook", linkedin: "LinkedIn", youtube: "YouTube" }, "instagram");
+      const text = input("", { rows: "4", required: true, placeholder: "One comment per line: name, a tab, then the comment" });
+      const button = h("button", { class: "btn small primary", type: "submit" }, "Add leads");
+      add = h("form", { class: "card", style: "margin-top:16px", onsubmit: (e) => { e.preventDefault(); run(el, button, "POST", "/marketing/leads/import", { platform: platform.value, text: text.value }, (r) => `Added ${r.added}, ignored ${r.ignored} without a keyword or already there`); } },
+        h("h3", { text: "Add comments by hand" }), field("Platform", platform), field("Comments", text), h("div", { style: "margin-top:10px" }, button));
+    }
+    return h("div", {}, rows.length ? h("div", { class: "grid" }, rows) : h("div", { class: "card" }, h("p", { text: "No leads yet." })), add);
+  }
+
+  function report(el, d) {
+    const list = (title, data) => h("div", { class: "card" }, h("h3", { text: title }),
+      Object.keys(data).length ? Object.entries(data).sort().map(([k, v]) => h("div", { class: "row", style: "justify-content:space-between;margin-top:6px" }, h("span", { text: k }), h("b", { text: String(v) }))) : h("p", { class: "muted", text: "Nothing yet." }));
+    const b = d.budget;
+    const money = b && h("div", { class: "card" }, h("h3", { text: "Writing cost this month" }),
+      h("p", {}, h("b", { text: `$${b.spent.toFixed(2)} of $${b.limit}` })),
+      b.raised ? h("p", { class: "muted", text: "$7 approved for this month." })
+        : h("div", {}, h("p", { class: "muted", text: "Writing stops near $5." }),
+          armed("Approve $7 this month", "Tap again to approve", (btn) => run(el, btn, "POST", "/marketing/budget", {}, "Approved up to $7 for this month"))));
+    return h("div", { class: "grid" }, money,
+      list("Content by status", d.posts.by_status), list("Published by month", d.posts.by_month), list("Published by location", d.posts.by_location),
+      list("Leads by status", d.leads.by_status), list("Leads by location", d.leads.by_location), list("Leads by platform", d.leads.by_platform),
+      list("Totals", { "Posts in calendar": d.posts.total, "Leads": d.leads.total, "Ready to buy": d.leads.hot }));
   }
 
   // ── connections: the client's own accounts. Credentials never reach this page. ──
@@ -79,6 +272,16 @@
         c && c.checked_at ? h("div", { class: "muted", text: `Last checked ${new Date(c.checked_at).toLocaleString()}` }) : null,
         h("p", { class: "muted", style: "margin-top:8px;overflow-wrap:anywhere", text: a.ready && a.partner ? info.how(a.partner) : agency ? (a.ready ? "Add the partner ID to the agency connection in Keystone to show the client's steps here." : "First add the agency account for this in Keystone.") : "Not available yet." }),
       ];
+      // The account owner's one button: sign in with the service, choose the page, done.
+      if (!agency && a.signin) {
+        kids.splice(kids.length - 1, 1, h("p", { class: "muted", style: "margin-top:8px", text: c && c.status === "ok" ? "You can connect again at any time." : "Sign in, allow access, then choose yours." }));
+        const connect = h("button", { class: `btn${c && c.status === "ok" ? "" : " primary"}`, type: "button", style: "margin-top:10px;width:100%", onclick: async () => {
+          connect.disabled = true;
+          try { location.assign((await wsApi("POST", "/marketing/connections", { action: "connect", app: a.app })).url); } catch (err) { toast(err.message); connect.disabled = false; }
+        } }, `${c ? "Reconnect" : "Connect"} ${a.name}`);
+        kids.push(connect);
+      }
+      if (agency && a.signin) kids.push(h("p", { class: "muted", style: "margin-top:8px", text: "The client sees a Connect button here." }));
       if (agency && a.ready) {
         const asset = input(c ? c.asset : "", { required: true, maxlength: "500" });
         const save = h("button", { class: "btn small primary", type: "submit" }, "Save and check");
@@ -125,6 +328,9 @@
     }));
     const hot = select(c.handlers, s.hot_lead);
     read.push((out) => (out.hot_lead = hot.value));
+
+    const words = input(s.keywords, { maxlength: "500", placeholder: "e.g. ARMENIA=Armenia, UAE=UAE" });
+    read.push((out) => (out.keywords = words.value));
 
     const steps = h("div", { class: "grid", style: "margin-top:6px" }, Object.entries(c.steps).map(([key, name]) => {
       const mode = select(Object.fromEntries(c.modes.map((m) => [m, MODE[m] || m])), s.steps[key]);
@@ -179,9 +385,9 @@
       save.disabled = true;
       try { await wsApi("PUT", "/marketing/settings", out); toast("Setup saved"); await reload(el); } catch (err) { toast(err.message); save.disabled = false; }
     } },
-      h("p", { class: "muted", style: "margin-bottom:12px", text: "Saving records the setup. Content is not created or posted yet; those steps are still being built." }),
+      h("p", { class: "muted", style: "margin-bottom:12px", text: "Posts are published only when the Posting step is Automatic and the client has approved them. Image posts and carousels can be made in the Calendar; videos are added by link." }),
       card("Platforms", "Switch on only the platforms this client uses.", platforms),
-      card("Where leads come from", "Each source that is on can feed one funnel.", sources, field("Ready-to-buy leads are handled by", hot)),
+      card("Where leads come from", "Each source that is on can feed one funnel.", sources, field("Ready-to-buy leads are handled by", hot), field("Comment keywords that make a lead", words)),
       card("How each step runs", null, steps),
       card("Posts per month", "The package quantity for each format.", quantities),
       card("Schedule", null, h("div", { style: "margin-top:8px" }, paused.el), schedule),

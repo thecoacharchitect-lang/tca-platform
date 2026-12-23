@@ -151,6 +151,24 @@ export class TelegramBot implements ApprovalNotifier {
   }
 
   /** Once a day (19:00 IST): what happened in the last 24 hours, per workspace. */
+  /** A reminder with a link only. Content is read and approved on the dashboard. */
+  async approvalReminders(): Promise<number> {
+    let sent = 0;
+    for (const task of await this.db.select("workspace_tasks", { task_key: "marketing" })) {
+      const waiting = (await this.db.select("marketing_posts", { workspace_id: task.workspace_id, status: "for_approval" }, { limit: 500 })).length;
+      if (!waiting) continue;
+      const [ws] = await this.db.select("workspaces", { id: task.workspace_id }, { limit: 1 });
+      if (!ws || ws.status !== "active") continue;
+      const text = `<b>${esc(ws.name)}</b>: ${waiting} post${waiting === 1 ? " is" : "s are"} waiting for your approval.`;
+      const buttons = this.appUrl.startsWith("https://") ? [[{ text: "Review on the dashboard", url: this.appUrl }]] : undefined;
+      for (const c of await this.chats(ws.id, ["owner", "approver"])) {
+        await this.api.send(c.telegram_chat_id, text, buttons);
+        sent++;
+      }
+    }
+    return sent;
+  }
+
   async dailySummary(now = new Date()): Promise<number> {
     let sent = 0;
     const since = now.getTime() - 864e5;
