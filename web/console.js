@@ -87,7 +87,7 @@
       $("title").textContent = w.name;
       $("actions").append(h("button", { class: "btn small", type: "button", onclick: () => go("clients") }, "← All clients"), openDash(w));
       const tabs = h("div", { class: "row", role: "tablist" });
-      const paint = () => tabs.replaceChildren(...SECTIONS.map(([key, label]) => h("button", { class: `btn small${S.section === key ? " primary" : ""}`, type: "button", role: "tab", "aria-selected": String(S.section === key), onclick: () => { S.section = key; paint(); $("clientBody").replaceChildren(note("Loading…")); drawSection(); } }, label)));
+      const paint = () => tabs.replaceChildren(...SECTIONS.map(([key, label]) => h("button", { class: `btn small${S.section === key ? " primary" : ""}`, type: "button", role: "tab", "aria-selected": String(S.section === key), onclick: () => { S.section = key; S.sub = null; paint(); $("clientBody").replaceChildren(note("Loading…")); drawSection(); } }, label)));
       paint();
       el.replaceChildren(h("div", { style: "display:flex;flex-direction:column;gap:16px" },
         note(`${w.plan} plan · ${w.slug}`), w.status === "closing" ? h("div", {}, h("span", { class: "badge o", text: `Closing · data deleted after ${w.delete_after}` })) : null,
@@ -219,11 +219,13 @@
   const ROLE_LABEL = { owner: "Owner (client)", approver: "Approver (client)", viewer: "Viewer (client)", account_manager: "Account manager (agency)", builder: "Builder (agency)", user: "Task user (client)" };
 
   // ── Client settings: one page per client, agency only ──
-  const SECTIONS = [["business", "Business"], ["people", "People"], ["services", "Services"], ["marketing", "Marketing"], ["connections", "Connections"], ["account", "Account"]];
-  function workspace(w) { S.client = w; S.section = "business"; go("client"); }
+  // These five tabs are fixed. A new module is one more entry in MODULES, never a new tab or column.
+  const SECTIONS = [["business", "Business"], ["people", "People"], ["modules", "Modules"], ["connections", "Connections"], ["account", "Account"]];
+  function workspace(w) { S.client = w; S.section = "business"; S.sub = null; go("client"); }
+  function open(section, sub = null) { S.section = section; S.sub = sub; go("client"); }
   const card = (title, ...kids) => h("div", { class: "card", style: "max-width:820px;display:flex;flex-direction:column;gap:10px" }, title ? h("h3", { text: title }) : null, ...kids);
   const note = (text) => h("p", { class: "muted", text });
-  const openDash = (w, tab) => h("button", { class: "btn small", type: "button", onclick: () => window.open(`/app?console=${w.id}${tab ? `&open=${tab}` : ""}`, "_blank") }, tab === "connections" ? "Manage in their dashboard ↗" : tab === "marketing" ? "Open marketing setup ↗" : "Open their dashboard ↗");
+  const openDash = (w, view, label = "Open their dashboard") => h("button", { class: "btn small", type: "button", onclick: () => window.open(`/app?console=${w.id}${view ? `&open=${view}` : ""}`, "_blank") }, `${label} ↗`);
   // Two-step buttons (no browser pop-ups): the first click asks, the second does it.
   function armed(label, ask, run, cls = "btn small ghost") {
     const b = h("button", { class: cls, type: "button", onclick: () => {
@@ -234,6 +236,82 @@
   }
   // Runs a change, says what happened, and redraws the section.
   async function change(fn, done) { try { await fn(); if (done) toast(done); } catch (err) { toast(err.message); } await drawSection(); }
+
+  // ── Standard building blocks: every list and every module page uses these ──
+  const rowList = (rows) => h("div", { style: "display:flex;flex-direction:column" }, ...rows);
+  const ROW = "display:flex;flex-wrap:wrap;gap:8px 16px;justify-content:space-between;align-items:center;padding:12px 0;border-top:1px solid var(--line)";
+  const linkRow = (title, sub, end, onclick) => h("button", { type: "button", style: `${ROW};border-width:1px 0 0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer;width:100%`, onclick },
+    h("span", {}, h("b", { text: title }), h("span", { class: "muted", style: "display:block", text: sub })), h("span", { class: "row" }, end instanceof Node ? end : h("span", { class: "muted", text: end }), h("span", { "aria-hidden": "true", text: "›" })));
+  const backTo = (label, section) => h("div", {}, h("button", { class: "btn small ghost", type: "button", onclick: () => open(section) }, `← ${label}`));
+  const accounts = async (w) => (await api("GET", `/workspaces/${w.id}/marketing/connections`)).apps;
+  const accountRow = (a, sub) => {
+    const c = a.connection, ok = c && c.status === "ok";
+    return h("div", { style: ROW }, h("span", {}, h("b", { text: a.name }), h("span", { class: "muted", style: "display:block", text: [c && c.label, c && c.detail, sub].filter(Boolean).join(" · ") })),
+      h("span", { class: `badge ${ok ? "v" : "o"}`, text: !c ? "Not connected" : ok ? "Connected" : c.status === "broken" ? "Not working" : "Not checked" }));
+  };
+
+  // One entry per module. Each gets the same page: status, people, setup, connections, activity.
+  const platformsOn = async (w) => {
+    const d = await api("GET", `/workspaces/${w.id}/marketing`);
+    return { d, on: Object.entries(d.catalog.platforms).filter(([k]) => d.settings?.platforms?.[k]?.on).map(([, name]) => name) };
+  };
+  const MODULES = [
+    { key: "gst_recon", name: TASK_NAMES.gst_recon, log: /recon|gst/i, async setup(w) { return [note("Runs and history are in their dashboard."), h("div", {}, openDash(w, "gst", "Open GST reconciliation"))]; } },
+    { key: "marketing", name: TASK_NAMES.marketing, log: /marketing/i, connections: true,
+      async state(w) { return (await platformsOn(w)).on.length ? "" : "Needs setup"; },
+      async setup(w) { const { d, on } = await platformsOn(w); return [h("p", { text: on.length ? `Platforms switched on: ${on.join(", ")}` : "No platform is switched on yet." }), note(`Library: ${d.items.length} items, ${d.media.length} photos and files`), h("div", {}, openDash(w, "marketing", "Open marketing setup"))]; } },
+  ];
+
+  async function modulePage(w, m) {
+    const [{ items: mods }, team] = await Promise.all([api("GET", `/workspaces/${w.id}/modules`), api("GET", `/workspaces/${w.id}/team`)]);
+    const on = mods.find((x) => x.task_key === m.key);
+    const extra = h("input", { type: "number", min: "0", max: "50", value: String(on ? on.extra_users : 0), "aria-label": `Extra users for ${m.name}`, style: "width:80px", disabled: on ? null : true });
+    const save = (enabled) => change(() => api("PUT", `/workspaces/${w.id}/modules`, { tasks: [{ key: m.key, enabled, extra_users: Math.max(0, parseInt(extra.value, 10) || 0) }] }), enabled ? `${m.name} saved` : `${m.name} off`);
+    const head = [backTo("All modules", "modules"),
+      card(m.name, h("div", { class: "row" }, h("span", { class: "badge " + (on ? "v" : "g"), text: on ? "On" : "Off" }), h("label", { class: "muted" }, "Extra users "), extra,
+        h("button", { class: on ? "btn small" : "btn small primary", type: "button", onclick: () => save(true) }, on ? "Save seats" : "Turn on"), on ? armed("Turn off", `Turn off ${m.name}?`, () => save(false), "btn small") : null),
+        note("Includes the owners plus 2 users. Extra users are an upgrade."))];
+    if (!on) return head;
+    const workers = team.items.filter((p) => p.tasks.includes(m.key));
+    const setup = await m.setup(w);
+    const apps = m.connections ? await accounts(w).catch((err) => err) : null;
+    const log = h("div", {}, h("button", { class: "btn small", type: "button", onclick: async () => {
+      try {
+        const items = (await api("GET", `/workspaces/${w.id}/audit`)).items.filter((a) => m.log.test(`${a.action} ${a.target || ""}`)).slice(0, 50);
+        log.replaceChildren(items.length ? h("ul", { style: "max-height:260px;overflow:auto" }, items.map((a) => h("li", { text: `${new Date(a.at).toLocaleString("en-IN")} · ${a.actor_kind} · ${a.action}` }))) : note("Nothing logged yet."));
+      } catch (err) { toast(err.message); }
+    } }, "Show activity"));
+    return [...head,
+      card("People who can work on it", workers.length ? rowList(workers.map((p) => linkRow(p.email || p.user_id.slice(0, 8) + "…", ROLE_LABEL[p.role], "", () => open("people", p.user_id)))) : note("Nobody yet. Open a person under People and choose Can work.")),
+      card("Setup", ...setup),
+      card("Connections needed", apps === null ? note("None.") : apps instanceof Error ? note(apps.message) : rowList(apps.map((a) => accountRow(a)))),
+      card("Activity", log)];
+  }
+
+  function funnelsPage(w, funnels) {
+    const pack = h("select", { "aria-label": "Pack" }, S.packs.map((p) => h("option", { value: p.key, text: `${p.name} (${p.funnels.length} funnels)` })));
+    return [backTo("All modules", "modules"),
+      card("Funnels", funnels.length ? rowList(funnels.map((f) => linkRow(f.name, `${f.total} in it`, "", () => openBuilder(w.id, f.key)))) : note("No funnels yet."),
+        h("form", { class: "row", onsubmit: (e) => { e.preventDefault(); change(async () => { const r = await api("POST", `/workspaces/${w.id}/funnels/install`, { pack: pack.value }); toast(`Installed ${r.created.length}, skipped ${r.skipped.length}`); }); } }, pack, h("button", { class: "btn small primary", type: "submit" }, "Install pack")),
+        h("div", {}, h("button", { class: "btn small", type: "button", onclick: () => openBuilder(w.id, null) }, "Open funnel builder")))];
+  }
+
+  function personPage(w, m, team, who, given, takes) {
+    const roleSel = h("select", { "aria-label": `Role for ${who}`, onchange: (e) => change(() => api("POST", `/workspaces/${w.id}/members`, { user_id: m.user_id, role: e.target.value }), `${who} is now ${ROLE_LABEL[e.target.value]}`) },
+      Object.keys(ROLE_LABEL).map((r) => h("option", { value: r, selected: r === m.role ? true : null, text: ROLE_LABEL[r] })));
+    const none = m.role === "owner" ? "View only" : "No access";
+    const picks = team.tasks.map((t) => h("select", { "aria-label": `${t.name} access`, "data-key": t.key, style: "min-width:150px" },
+      h("option", { value: "", text: none }), h("option", { value: "work", text: "Can work", selected: given.includes(t.key) ? true : null })));
+    const rows = team.tasks.map((t, i) => h("div", { style: ROW }, h("b", { text: t.name }), picks[i]));
+    const saveAccess = () => change(() => api("PUT", `/workspaces/${w.id}/team/members/${m.user_id}/tasks`, { tasks: picks.filter((p) => p.value).map((p) => p.dataset.key) }), "Access updated");
+    for (const p of picks) p.addEventListener("change", saveAccess);
+    // A search box appears only when the list is long.
+    const search = team.tasks.length > 8 ? h("input", { type: "search", placeholder: "Find a module", "aria-label": "Find a module", oninput: (e) => { const q = e.target.value.toLowerCase(); rows.forEach((r, i) => { r.style.display = team.tasks[i].name.toLowerCase().includes(q) ? "flex" : "none"; }); } }) : null;
+    return [backTo("All people", "people"),
+      card(who, h("label", { class: "f" }, "Role", roleSel)),
+      card("Module access", !takes ? note("This role has no module access to set.") : team.tasks.length ? h("div", {}, search, rowList(rows)) : note("Switch a module on first, under Modules.")),
+      card(null, h("div", {}, armed("Remove this person", `Remove ${who}?`, () => { S.sub = null; change(() => api("DELETE", `/workspaces/${w.id}/members/${m.user_id}`), `${who} removed`); }, "btn small")))];
+  }
 
   let draw = 0;
   async function drawSection() {
@@ -264,67 +342,41 @@
 
     async people(w) {
       const [{ items: members }, team] = await Promise.all([api("GET", `/workspaces/${w.id}/members`), api("GET", `/workspaces/${w.id}/team`)]);
-      const rows = members.map((m) => {
-        const who = m.email || m.user_id.slice(0, 8) + "…";
-        const roleSel = h("select", { "aria-label": `Role for ${who}`, onchange: (e) => change(() => api("POST", `/workspaces/${w.id}/members`, { user_id: m.user_id, role: e.target.value }), `${who} is now ${ROLE_LABEL[e.target.value]}`) },
-          Object.keys(ROLE_LABEL).map((r) => h("option", { value: r, selected: r === m.role ? true : null, text: ROLE_LABEL[r] })));
-        const given = (team.items.find((t) => t.user_id === m.user_id) || {}).tasks || [];
-        let tasks = h("span", { class: "muted", text: "—" });
-        if (m.role === "owner" || m.role === "user") {
-          tasks = h("div", {}, team.tasks.length ? team.tasks.map((t) => h("label", { class: "muted", style: "margin-right:12px;white-space:nowrap" }, h("input", { type: "checkbox", value: t.key, checked: given.includes(t.key) ? true : null }), ` ${t.name}`)) : h("span", { class: "muted", text: "Switch a task on under Services" }));
-          tasks.addEventListener("change", () => change(() => api("PUT", `/workspaces/${w.id}/team/members/${m.user_id}/tasks`, { tasks: [...tasks.querySelectorAll("input:checked")].map((c) => c.value) }), "Access updated"));
-        }
-        return h("tr", {}, h("td", { text: `${who}${m.telegram_chat_id ? " · Telegram linked" : ""}` }), h("td", {}, roleSel), h("td", {}, tasks),
-          h("td", {}, armed("Remove", `Remove ${who}?`, () => change(() => api("DELETE", `/workspaces/${w.id}/members/${m.user_id}`), `${who} removed`))));
-      });
+      const nameOf = (m) => m.email || m.user_id.slice(0, 8) + "…";
+      const tasksOf = (m) => (team.items.find((t) => t.user_id === m.user_id) || {}).tasks || [];
+      const takesModules = (m) => m.role === "owner" || m.role === "user";
+      const person = S.sub && members.find((m) => m.user_id === S.sub);
+      if (person) return personPage(w, person, team, nameOf(person), tasksOf(person), takesModules(person));
       const email = h("input", { type: "email", required: true, placeholder: "client@example.com", "aria-label": "Email", style: "min-width:240px" });
       const role = h("select", { "aria-label": "Role" }, ["owner", "user", "approver", "viewer", "account_manager"].map((r) => h("option", { value: r, text: ROLE_LABEL[r] })));
       return [
-        card("People", note("Tick a task to let that person work on it. An owner without the tick can only view it, and will not see the Connect buttons."),
-          members.length ? h("div", { class: "wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Person", "Role", "Tasks", ""].map((t) => h("th", { text: t })))), h("tbody", {}, rows))) : note("Nobody yet.")),
+        card("People", members.length ? rowList(members.map((m) => linkRow(nameOf(m), ROLE_LABEL[m.role] + (m.telegram_chat_id ? " · Telegram linked" : ""),
+          takesModules(m) ? `Works on ${tasksOf(m).filter((k) => team.tasks.some((t) => t.key === k)).length} of ${team.tasks.length} modules` : "", () => open("people", m.user_id)))) : note("Nobody yet.")),
         card("Invite a person", h("form", { class: "row", onsubmit: (e) => { e.preventDefault(); change(() => (role.value === "user" ? api("POST", `/workspaces/${w.id}/team/users`, { email: email.value, tasks: [] }) : api("POST", `/workspaces/${w.id}/invite`, { email: email.value, role: role.value })), "Invite sent"); } }, email, role, h("button", { class: "btn small primary", type: "submit" }, "Invite"))),
       ];
     },
 
-    async services(w) {
-      const [{ items: mods }, { items: funnels }, packs] = await Promise.all([api("GET", `/workspaces/${w.id}/modules`), api("GET", `/workspaces/${w.id}/funnels`), S.packs.length ? { items: S.packs } : api("GET", "/packs")]);
-      S.packs = packs.items;
-      const pack = h("select", { "aria-label": "Pack" }, S.packs.map((p) => h("option", { value: p.key, text: `${p.name} (${p.funnels.length} funnels)` })));
-      return [
-        card("Tasks", note("Each task includes the owners plus 2 users. Add extra users as an upgrade."), ...Object.entries(TASK_NAMES).map(([key, name]) => {
-          const on = mods.find((m) => m.task_key === key), extra = h("input", { type: "number", min: "0", max: "50", value: String(on ? on.extra_users : 0), "aria-label": `Extra users for ${name}`, style: "width:70px", disabled: on ? null : true });
-          const save = (enabled) => change(() => api("PUT", `/workspaces/${w.id}/modules`, { tasks: [{ key, enabled, extra_users: Math.max(0, parseInt(extra.value, 10) || 0) }] }), enabled ? `${name} saved` : `${name} off`);
-          return h("div", { class: "row" }, h("b", { style: "min-width:170px", text: name }), h("span", { class: "badge " + (on ? "v" : "g"), text: on ? "On" : "Off" }), h("label", { class: "muted" }, "Extra users "), extra,
-            h("button", { class: on ? "btn small" : "btn small primary", type: "button", onclick: () => save(true) }, on ? "Save seats" : "Turn on"),
-            on ? armed("Turn off", `Turn off ${name}?`, () => save(false), "btn small") : null);
-        })),
-        card("Funnels", funnels.length ? h("ul", {}, funnels.map((f) => h("li", {}, h("a", { href: "#", text: f.name, onclick: (e) => { e.preventDefault(); openBuilder(w.id, f.key); } }), ` · ${f.total} in it`))) : note("No funnels yet."),
-          h("form", { class: "row", onsubmit: (e) => { e.preventDefault(); change(async () => { const r = await api("POST", `/workspaces/${w.id}/funnels/install`, { pack: pack.value }); toast(`Installed ${r.created.length}, skipped ${r.skipped.length}`); }); } }, pack, h("button", { class: "btn small primary", type: "submit" }, "Install pack")),
-          h("div", {}, h("button", { class: "btn small", type: "button", onclick: () => openBuilder(w.id, null) }, "Open funnel builder"))),
-      ];
-    },
-
-    async marketing(w) {
-      const { items: mods } = await api("GET", `/workspaces/${w.id}/modules`);
-      if (!mods.some((m) => m.task_key === "marketing")) return [card("Marketing", note("Marketing is off for this client. Turn it on under Services."))];
-      const d = await api("GET", `/workspaces/${w.id}/marketing`);
-      const on = Object.entries(d.catalog.platforms).filter(([k]) => d.settings?.platforms?.[k]?.on).map(([, name]) => name);
-      return [card("Marketing", h("div", { class: "row" }, h("span", { class: "badge v", text: "On" })),
-        h("p", { text: on.length ? `Platforms switched on: ${on.join(", ")}` : "No platform is switched on yet." }),
-        h("p", { text: `Library: ${d.items.length} item${d.items.length === 1 ? "" : "s"}, ${d.media.length} photo${d.media.length === 1 ? "" : "s"} or file${d.media.length === 1 ? "" : "s"}` }),
-        h("div", {}, openDash(w, "marketing")))];
+    async modules(w) {
+      if (MODULES.some((m) => m.key === S.sub)) return modulePage(w, MODULES.find((m) => m.key === S.sub));
+      const [{ items: mods }, { items: funnels }, team] = await Promise.all([api("GET", `/workspaces/${w.id}/modules`), api("GET", `/workspaces/${w.id}/funnels`), api("GET", `/workspaces/${w.id}/team`)]);
+      const rows = await Promise.all(MODULES.map(async (m) => {
+        const on = mods.some((x) => x.task_key === m.key);
+        const people = team.items.filter((p) => p.tasks.includes(m.key)).length;
+        const state = on && m.state ? await m.state(w).catch(() => "") : "";
+        return linkRow(m.name, on ? [`${people} ${people === 1 ? "person" : "people"}`, state].filter(Boolean).join(" · ") : "Not switched on", h("span", { class: "badge " + (on ? "v" : "g"), text: on ? "On" : "Off" }), () => open("modules", m.key));
+      }));
+      rows.push(linkRow("Funnels", `${funnels.length} funnel${funnels.length === 1 ? "" : "s"}`, "", () => open("modules", "funnels")));
+      if (S.sub === "funnels") { if (!S.packs.length) S.packs = (await api("GET", "/packs")).items; return funnelsPage(w, funnels); }
+      return [card("Modules", rowList(rows))];
     },
 
     async connections(w) {
       const { items: mods } = await api("GET", `/workspaces/${w.id}/modules`);
-      if (!mods.some((m) => m.task_key === "marketing")) return [card("Connections", note("Connections come with Marketing. Turn it on under Services."))];
-      const { apps } = await api("GET", `/workspaces/${w.id}/marketing/connections`);
-      return [card("Connections", note("Only the client can press Connect, from their own login. You can see the status here."),
-        ...apps.map((a) => {
-          const c = a.connection, ok = c && c.status === "ok";
-          return h("div", { class: "row", style: "justify-content:space-between" }, h("div", {}, h("b", { text: a.name }), c ? h("div", { class: "muted", text: c.label }) : null, c && c.detail ? h("div", { class: "muted", text: c.detail }) : null),
-            h("span", { class: `badge ${ok ? "v" : "o"}`, text: !c ? "Not connected" : ok ? "Connected" : c.status === "broken" ? "Not working" : "Not checked" }));
-        }), h("div", {}, openDash(w, "connections")))];
+      const using = MODULES.filter((m) => m.connections && mods.some((x) => x.task_key === m.key));
+      if (!using.length) return [card("Connections", note("No switched-on module needs a connected account."))];
+      const apps = await accounts(w);
+      return [card("Connections", note("Each account is connected once. Only the client can press Connect, from their own login."),
+        rowList(apps.map((a) => accountRow(a, `Used by: ${using.map((m) => m.name).join(", ")}`))), h("div", {}, openDash(w, "connections", "Manage in their dashboard")))];
     },
 
     async account(w) {
