@@ -59,7 +59,7 @@
   function renderMenu() {
     $("menu").replaceChildren(...MENU.map(([key, label, d, badge, soon]) => soon
       ? h("div", { class: "nav soon", title: "Coming after launch" }, h("span", { class: "chip" }, icon(d)), h("span", { class: "t", text: label }), h("span", { class: "soonTag t", text: "SOON" }))
-      : h("button", { class: `nav${S.view === key ? " on" : ""}`, type: "button", "aria-current": S.view === key ? "page" : null, onclick: () => go(key) }, h("span", { class: "chip" }, icon(d)), h("span", { class: "t", text: label }), badge && S.badges[badge] ? h("span", { class: "badge", text: String(S.badges[badge]) }) : null)));
+      : h("button", { class: `nav${(S.view === "client" ? "clients" : S.view) === key ? " on" : ""}`, type: "button", "aria-current": (S.view === "client" ? "clients" : S.view) === key ? "page" : null, onclick: () => go(key) }, h("span", { class: "chip" }, icon(d)), h("span", { class: "t", text: label }), badge && S.badges[badge] ? h("span", { class: "badge", text: String(S.badges[badge]) }) : null)));
   }
   async function refreshBadges() {
     try {
@@ -81,6 +81,20 @@
   }
 
   const VIEWS = {
+    async client(el) {
+      const w = S.client;
+      if (!w) return go("clients");
+      $("title").textContent = w.name;
+      $("actions").append(h("button", { class: "btn small", type: "button", onclick: () => go("clients") }, "← All clients"), openDash(w));
+      const tabs = h("div", { class: "row", role: "tablist" });
+      const paint = () => tabs.replaceChildren(...SECTIONS.map(([key, label]) => h("button", { class: `btn small${S.section === key ? " primary" : ""}`, type: "button", role: "tab", "aria-selected": String(S.section === key), onclick: () => { S.section = key; paint(); $("clientBody").replaceChildren(note("Loading…")); drawSection(); } }, label)));
+      paint();
+      el.replaceChildren(h("div", { style: "display:flex;flex-direction:column;gap:16px" },
+        note(`${w.plan} plan · ${w.slug}`), w.status === "closing" ? h("div", {}, h("span", { class: "badge o", text: `Closing · data deleted after ${w.delete_after}` })) : null,
+        tabs, h("div", { id: "clientBody", style: "display:flex;flex-direction:column;gap:16px" }, note("Loading…"))));
+      await drawSection();
+    },
+
     async clients(el) {
       $("title").textContent = "Clients";
       $("actions").append(h("button", { class: "btn", type: "button", onclick: () => agencyTeam() }, "Agency team"), h("button", { class: "btn primary", type: "button", onclick: () => go("new") }, "+ New workspace"));
@@ -204,91 +218,133 @@
   const TASK_NAMES = { gst_recon: "GST reconciliation", marketing: "Marketing" };
   const ROLE_LABEL = { owner: "Owner (client)", approver: "Approver (client)", viewer: "Viewer (client)", account_manager: "Account manager (agency)", builder: "Builder (agency)", user: "Task user (client)" };
 
-  // Client details: name, address, plan, currency, time zone.
-  function details(w) {
-    const f = (label, el) => h("label", { style: "display:block;margin:10px 0" }, h("div", { class: "muted", style: "font-size:13px;margin-bottom:4px", text: label }), el);
-    const name = h("input", { value: w.name, required: true, maxlength: 120 });
-    const slug = h("input", { value: w.slug, required: true, pattern: "[a-z0-9][a-z0-9-]{1,40}" });
-    const plan = h("select", {}, ["starter", "growth", "scale", "internal"].map((p) => h("option", { value: p, selected: p === w.plan ? true : null, text: p })));
-    const currency = h("input", { value: w.currency || "INR", required: true, pattern: "[A-Z]{3}", maxlength: 3 });
-    const tz = h("input", { value: w.timezone || "Asia/Kolkata", required: true });
-    openDrawer(h("h2", { text: `Edit ${w.name}` }),
-      h("form", { onsubmit: async (e) => {
+  // ── Client settings: one page per client, agency only ──
+  const SECTIONS = [["business", "Business"], ["people", "People"], ["services", "Services"], ["marketing", "Marketing"], ["connections", "Connections"], ["account", "Account"]];
+  function workspace(w) { S.client = w; S.section = "business"; go("client"); }
+  const card = (title, ...kids) => h("div", { class: "card", style: "max-width:820px;display:flex;flex-direction:column;gap:10px" }, title ? h("h3", { text: title }) : null, ...kids);
+  const note = (text) => h("p", { class: "muted", text });
+  const openDash = (w, tab) => h("button", { class: "btn small", type: "button", onclick: () => window.open(`/app?console=${w.id}${tab ? `&open=${tab}` : ""}`, "_blank") }, tab === "connections" ? "Manage in their dashboard ↗" : tab === "marketing" ? "Open marketing setup ↗" : "Open their dashboard ↗");
+  // Two-step buttons (no browser pop-ups): the first click asks, the second does it.
+  function armed(label, ask, run, cls = "btn small ghost") {
+    const b = h("button", { class: cls, type: "button", onclick: () => {
+      if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = ask; b.classList.add("danger"); setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = label; b.classList.remove("danger"); } }, 5000); return; }
+      run();
+    } }, label);
+    return b;
+  }
+  // Runs a change, says what happened, and redraws the section.
+  async function change(fn, done) { try { await fn(); if (done) toast(done); } catch (err) { toast(err.message); } await drawSection(); }
+
+  let draw = 0;
+  async function drawSection() {
+    const w = S.client, key = S.section, mine = ++draw, box = $("clientBody");
+    if (!box) return;
+    let kids;
+    try { kids = await PARTS[key](w); } catch (err) { kids = [card(null, h("p", { text: err.message }))]; }
+    if (mine === draw && box.isConnected) box.replaceChildren(...kids.filter(Boolean));
+  }
+
+  const PARTS = {
+    async business(w) {
+      const f = (label, el) => h("label", { class: "f" }, label, el);
+      const name = h("input", { value: w.name, required: true, maxlength: 120 });
+      const slug = h("input", { value: w.slug, required: true, pattern: "[a-z0-9][a-z0-9-]{1,40}" });
+      const plan = h("select", {}, ["starter", "growth", "scale", "internal"].map((p) => h("option", { value: p, selected: p === w.plan ? true : null, text: p })));
+      const currency = h("input", { value: w.currency || "INR", required: true, pattern: "[A-Z]{3}", maxlength: 3 });
+      const tz = h("input", { value: w.timezone || "Asia/Kolkata", required: true });
+      return [card("Business details", h("form", { style: "display:flex;flex-direction:column;gap:12px", onsubmit: async (e) => {
         e.preventDefault();
         try {
           const { workspace: row } = await api("PATCH", `/workspaces/${w.id}`, { name: name.value.trim(), slug: slug.value.trim(), plan: plan.value, currency: currency.value.trim().toUpperCase(), timezone: tz.value.trim() });
-          toast("Saved"); Object.assign(w, row); workspace(w);
+          toast("Saved"); Object.assign(w, row); go("client");
         } catch (err) { toast(err.message); }
       } }, f("Name", name), f("Address (slug)", slug), f("Plan", plan), f("Currency (3 letters, e.g. INR, AED)", currency), f("Time zone (e.g. Asia/Kolkata, Asia/Dubai)", tz),
-        h("div", { class: "row", style: "margin-top:14px" }, h("button", { class: "btn primary small", type: "submit" }, "Save"), h("button", { class: "btn small", type: "button", onclick: () => workspace(w) }, "Cancel"))));
-  }
+        h("div", {}, h("button", { class: "btn primary small", type: "submit" }, "Save"))))];
+    },
 
-  async function workspace(w) {
-    openDrawer(h("p", { class: "muted", text: "Loading…" }));
-    try {
-      const [{ items: members }, { items: funnels }, { items: mods }, packs] = await Promise.all([api("GET", `/workspaces/${w.id}/members`), api("GET", `/workspaces/${w.id}/funnels`), api("GET", `/workspaces/${w.id}/modules`), S.packs.length ? { items: S.packs } : api("GET", "/packs")]);
+    async people(w) {
+      const [{ items: members }, team] = await Promise.all([api("GET", `/workspaces/${w.id}/members`), api("GET", `/workspaces/${w.id}/team`)]);
+      const rows = members.map((m) => {
+        const who = m.email || m.user_id.slice(0, 8) + "…";
+        const roleSel = h("select", { "aria-label": `Role for ${who}`, onchange: (e) => change(() => api("POST", `/workspaces/${w.id}/members`, { user_id: m.user_id, role: e.target.value }), `${who} is now ${ROLE_LABEL[e.target.value]}`) },
+          Object.keys(ROLE_LABEL).map((r) => h("option", { value: r, selected: r === m.role ? true : null, text: ROLE_LABEL[r] })));
+        const given = (team.items.find((t) => t.user_id === m.user_id) || {}).tasks || [];
+        let tasks = h("span", { class: "muted", text: "—" });
+        if (m.role === "owner" || m.role === "user") {
+          tasks = h("div", {}, team.tasks.length ? team.tasks.map((t) => h("label", { class: "muted", style: "margin-right:12px;white-space:nowrap" }, h("input", { type: "checkbox", value: t.key, checked: given.includes(t.key) ? true : null }), ` ${t.name}`)) : h("span", { class: "muted", text: "Switch a task on under Services" }));
+          tasks.addEventListener("change", () => change(() => api("PUT", `/workspaces/${w.id}/team/members/${m.user_id}/tasks`, { tasks: [...tasks.querySelectorAll("input:checked")].map((c) => c.value) }), "Access updated"));
+        }
+        return h("tr", {}, h("td", { text: `${who}${m.telegram_chat_id ? " · Telegram linked" : ""}` }), h("td", {}, roleSel), h("td", {}, tasks),
+          h("td", {}, armed("Remove", `Remove ${who}?`, () => change(() => api("DELETE", `/workspaces/${w.id}/members/${m.user_id}`), `${who} removed`))));
+      });
+      const email = h("input", { type: "email", required: true, placeholder: "client@example.com", "aria-label": "Email", style: "min-width:240px" });
+      const role = h("select", { "aria-label": "Role" }, ["owner", "user", "approver", "viewer", "account_manager"].map((r) => h("option", { value: r, text: ROLE_LABEL[r] })));
+      return [
+        card("People", note("Tick a task to let that person work on it. An owner without the tick can only view it, and will not see the Connect buttons."),
+          members.length ? h("div", { class: "wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Person", "Role", "Tasks", ""].map((t) => h("th", { text: t })))), h("tbody", {}, rows))) : note("Nobody yet.")),
+        card("Invite a person", h("form", { class: "row", onsubmit: (e) => { e.preventDefault(); change(() => (role.value === "user" ? api("POST", `/workspaces/${w.id}/team/users`, { email: email.value, tasks: [] }) : api("POST", `/workspaces/${w.id}/invite`, { email: email.value, role: role.value })), "Invite sent"); } }, email, role, h("button", { class: "btn small primary", type: "submit" }, "Invite"))),
+      ];
+    },
+
+    async services(w) {
+      const [{ items: mods }, { items: funnels }, packs] = await Promise.all([api("GET", `/workspaces/${w.id}/modules`), api("GET", `/workspaces/${w.id}/funnels`), S.packs.length ? { items: S.packs } : api("GET", "/packs")]);
       S.packs = packs.items;
-      const email = h("input", { type: "email", required: true, placeholder: "client@example.com", "aria-label": "Email" });
-      const role = h("select", { "aria-label": "Role" }, ["owner", "approver", "viewer", "account_manager"].map((r) => h("option", { value: r, text: ROLE_LABEL[r] })));
       const pack = h("select", { "aria-label": "Pack" }, S.packs.map((p) => h("option", { value: p.key, text: `${p.name} (${p.funnels.length} funnels)` })));
-      const custom = h("textarea", { placeholder: '{"key":"booking_fulfilment","name":"Booking fulfilment","record_type":"order","kind":"operations","stages":[{"key":"booked","name":"Booked"}]}', "aria-label": "Custom funnel JSON", style: "min-height:120px;font-family:monospace;font-size:12px" });
-      openDrawer(
-        h("h2", { text: w.name }), h("p", { class: "muted", text: `${w.plan} plan · ${w.slug}` }),
-        w.status === "closing" ? h("p", { class: "badge r", text: `Closing · data deleted after ${w.delete_after}` }) : null,
-        // Everything inside the client's account (contacts, pipelines, tasks, quotes, content, reports...)
-        // opens in their dashboard with agency rights, from here, without signing in as anyone.
-        h("div", { class: "row", style: "margin-top:10px" },
-          h("button", { class: "btn primary small", type: "button", onclick: () => { window.open(`/app?console=${w.id}`, "_blank"); } }, "Open their dashboard ↗"),
-          h("button", { class: "btn small", type: "button", onclick: () => details(w) }, "Edit details")),
-        h("h3", { style: "margin-top:16px", text: "People" }),
-        members.length ? h("ul", {}, members.map((m) => {
-          const who = m.email || m.user_id.slice(0, 8) + "…";
-          // Two-step remove (no browser pop-ups): first click asks, second click removes.
-          const btn = h("button", { class: "btn small ghost", type: "button", onclick: async () => {
-            if (btn.dataset.armed !== "1") { btn.dataset.armed = "1"; btn.textContent = `Remove ${who}?`; btn.classList.add("danger"); setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = ""; btn.textContent = "Remove"; btn.classList.remove("danger"); } }, 5000); return; }
-            try { await api("DELETE", `/workspaces/${w.id}/members/${m.user_id}`); toast(`${who} removed`); workspace(w); } catch (err) { toast(err.message); }
-          } }, "Remove");
-          const roleSel = h("select", { "aria-label": `Role for ${who}`, onchange: async (e) => {
-            try { await api("POST", `/workspaces/${w.id}/members`, { user_id: m.user_id, role: e.target.value }); toast(`${who} is now ${ROLE_LABEL[e.target.value]}`); } catch (err) { toast(err.message); e.target.value = m.role; }
-          } }, Object.keys(ROLE_LABEL).map((r) => h("option", { value: r, selected: r === m.role ? true : null, text: ROLE_LABEL[r] })));
-          return h("li", { class: "row", style: "justify-content:space-between;gap:8px;flex-wrap:wrap" }, h("span", { text: `${who}${m.telegram_chat_id ? " · Telegram linked" : ""}` }), h("span", { class: "row", style: "gap:6px" }, roleSel, btn));
-        })) : h("p", { class: "muted", text: "Nobody yet." }),
-        h("form", { class: "row", onsubmit: async (e) => { e.preventDefault(); try { await api("POST", `/workspaces/${w.id}/invite`, { email: email.value, role: role.value }); toast("Invite sent"); workspace(w); } catch (err) { toast(err.message); } } }, email, role, h("button", { class: "btn small primary", type: "submit" }, "Invite")),
-        h("h3", { style: "margin-top:16px", text: "Funnels" }),
-        funnels.length ? h("ul", {}, funnels.map((f) => h("li", {}, h("a", { href: "#", text: f.name, onclick: (e) => { e.preventDefault(); openBuilder(w.id, f.key); } }), ` · ${f.total} in it`))) : h("p", { class: "muted", text: "No funnels yet." }),
-        h("form", { class: "row", onsubmit: async (e) => { e.preventDefault(); try { const r = await api("POST", `/workspaces/${w.id}/funnels/install`, { pack: pack.value }); toast(`Installed ${r.created.length}, skipped ${r.skipped.length}`); workspace(w); } catch (err) { toast(err.message); } } }, pack, h("button", { class: "btn small primary", type: "submit" }, "Install pack")),
-        h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "btn small", type: "button", onclick: () => openBuilder(w.id, null) }, "Open funnel builder")),
-        h("h3", { style: "margin-top:16px", text: "Activity log" }),
-        h("button", { class: "btn small", type: "button", onclick: async (e) => {
-          try {
-            const { items } = await api("GET", `/workspaces/${w.id}/audit`);
-            e.target.replaceWith(items.length ? h("ul", { style: "max-height:220px;overflow:auto" }, items.slice(0, 50).map((a) => h("li", { text: `${new Date(a.at).toLocaleString("en-IN")} · ${a.actor_kind} · ${a.action}${a.target ? " · " + a.target : ""}` }))) : h("p", { class: "muted", text: "Nothing logged yet." }));
-          } catch (err) { toast(err.message); }
-        } }, "Show activity log"),
-        h("h3", { style: "margin-top:16px", text: "Task modules" }),
-        h("p", { class: "muted", text: "Switch a task on for this client. Each task includes the owners plus 2 users. Add extra users as an upgrade." }),
-        ...Object.entries(TASK_NAMES).map(([key, name]) => {
+      return [
+        card("Tasks", note("Each task includes the owners plus 2 users. Add extra users as an upgrade."), ...Object.entries(TASK_NAMES).map(([key, name]) => {
           const on = mods.find((m) => m.task_key === key), extra = h("input", { type: "number", min: "0", max: "50", value: String(on ? on.extra_users : 0), "aria-label": `Extra users for ${name}`, style: "width:70px", disabled: on ? null : true });
-          const save = async (enabled) => { try { await api("PUT", `/workspaces/${w.id}/modules`, { tasks: [{ key, enabled, extra_users: Math.max(0, parseInt(extra.value, 10) || 0) }] }); toast(enabled ? `${name} saved` : `${name} off`); workspace(w); } catch (err) { toast(err.message); } };
-          return h("div", { class: "row", style: "gap:8px;margin:6px 0" }, h("b", { text: name }), h("span", { class: "badge " + (on ? "v" : "g"), text: on ? "On" : "Off" }),
-            h("label", { class: "muted" }, "Extra users "), extra,
+          const save = (enabled) => change(() => api("PUT", `/workspaces/${w.id}/modules`, { tasks: [{ key, enabled, extra_users: Math.max(0, parseInt(extra.value, 10) || 0) }] }), enabled ? `${name} saved` : `${name} off`);
+          return h("div", { class: "row" }, h("b", { style: "min-width:170px", text: name }), h("span", { class: "badge " + (on ? "v" : "g"), text: on ? "On" : "Off" }), h("label", { class: "muted" }, "Extra users "), extra,
             h("button", { class: on ? "btn small" : "btn small primary", type: "button", onclick: () => save(true) }, on ? "Save seats" : "Turn on"),
-            on ? h("button", { class: "btn small", type: "button", onclick: () => save(false) }, "Turn off") : null);
-        }),
-        h("h3", { style: "margin-top:16px", text: "Client can edit" }),
-        h("p", { class: "muted", text: w.client_can_edit ? "On: the client can add and import contacts, move records and add notes themselves." : "Off (done-for-you): the client sees everything, approves, ticks off tasks and raises change requests. Your agency team and automations do the rest from the dashboard." }),
-        h("button", { class: w.client_can_edit ? "btn small" : "btn small primary", type: "button", onclick: async () => {
-          try { const r = await api("PATCH", `/workspaces/${w.id}`, { client_can_edit: !w.client_can_edit }); Object.assign(w, r.workspace); toast(w.client_can_edit ? "Client can edit: on" : "Client can edit: off"); workspace(w); } catch (err) { toast(err.message); }
-        } }, w.client_can_edit ? "Turn off (done-for-you)" : "Turn on"),
-        h("h3", { style: "margin-top:16px", text: "Closing" }),
-        h("p", { class: "muted", text: w.status === "closing" ? "Changes are stopped. The client can still read and download. Reopen to undo." : "Stops all changes now; the client keeps reading and downloading for 30 days, then everything is deleted." }),
-        h("button", { class: w.status === "closing" ? "btn small primary" : "btn small", type: "button", onclick: async () => {
-          const next = w.status === "closing" ? "active" : "closing";
-          if (next === "closing" && !confirm(`Close ${w.name}? All its data is deleted in 30 days.`)) return;
-          try { const r = await api("PATCH", `/workspaces/${w.id}`, { status: next }); Object.assign(w, r.workspace); toast(next === "closing" ? "Workspace closing" : "Workspace reopened"); workspace(w); } catch (err) { toast(err.message); }
-        } }, w.status === "closing" ? "Reopen workspace" : "Close workspace"));
-    } catch (err) { openDrawer(h("p", { text: err.message })); }
-  }
+            on ? armed("Turn off", `Turn off ${name}?`, () => save(false), "btn small") : null);
+        })),
+        card("Funnels", funnels.length ? h("ul", {}, funnels.map((f) => h("li", {}, h("a", { href: "#", text: f.name, onclick: (e) => { e.preventDefault(); openBuilder(w.id, f.key); } }), ` · ${f.total} in it`))) : note("No funnels yet."),
+          h("form", { class: "row", onsubmit: (e) => { e.preventDefault(); change(async () => { const r = await api("POST", `/workspaces/${w.id}/funnels/install`, { pack: pack.value }); toast(`Installed ${r.created.length}, skipped ${r.skipped.length}`); }); } }, pack, h("button", { class: "btn small primary", type: "submit" }, "Install pack")),
+          h("div", {}, h("button", { class: "btn small", type: "button", onclick: () => openBuilder(w.id, null) }, "Open funnel builder"))),
+      ];
+    },
+
+    async marketing(w) {
+      const { items: mods } = await api("GET", `/workspaces/${w.id}/modules`);
+      if (!mods.some((m) => m.task_key === "marketing")) return [card("Marketing", note("Marketing is off for this client. Turn it on under Services."))];
+      const d = await api("GET", `/workspaces/${w.id}/marketing`);
+      const on = Object.entries(d.catalog.platforms).filter(([k]) => d.settings?.platforms?.[k]?.on).map(([, name]) => name);
+      return [card("Marketing", h("div", { class: "row" }, h("span", { class: "badge v", text: "On" })),
+        h("p", { text: on.length ? `Platforms switched on: ${on.join(", ")}` : "No platform is switched on yet." }),
+        h("p", { text: `Library: ${d.items.length} item${d.items.length === 1 ? "" : "s"}, ${d.media.length} photo${d.media.length === 1 ? "" : "s"} or file${d.media.length === 1 ? "" : "s"}` }),
+        h("div", {}, openDash(w, "marketing")))];
+    },
+
+    async connections(w) {
+      const { items: mods } = await api("GET", `/workspaces/${w.id}/modules`);
+      if (!mods.some((m) => m.task_key === "marketing")) return [card("Connections", note("Connections come with Marketing. Turn it on under Services."))];
+      const { apps } = await api("GET", `/workspaces/${w.id}/marketing/connections`);
+      return [card("Connections", note("Only the client can press Connect, from their own login. You can see the status here."),
+        ...apps.map((a) => {
+          const c = a.connection, ok = c && c.status === "ok";
+          return h("div", { class: "row", style: "justify-content:space-between" }, h("div", {}, h("b", { text: a.name }), c ? h("div", { class: "muted", text: c.label }) : null, c && c.detail ? h("div", { class: "muted", text: c.detail }) : null),
+            h("span", { class: `badge ${ok ? "v" : "o"}`, text: !c ? "Not connected" : ok ? "Connected" : c.status === "broken" ? "Not working" : "Not checked" }));
+        }), h("div", {}, openDash(w, "connections")))];
+    },
+
+    async account(w) {
+      const closing = w.status === "closing";
+      const setStatus = (status) => change(async () => { const r = await api("PATCH", `/workspaces/${w.id}`, { status }); Object.assign(w, r.workspace); }, status === "closing" ? "Workspace closing" : "Workspace reopened").then(() => go("client"));
+      const log = h("div", {}, h("button", { class: "btn small", type: "button", onclick: async () => {
+        try {
+          const { items } = await api("GET", `/workspaces/${w.id}/audit`);
+          log.replaceChildren(items.length ? h("ul", { style: "max-height:260px;overflow:auto" }, items.slice(0, 50).map((a) => h("li", { text: `${new Date(a.at).toLocaleString("en-IN")} · ${a.actor_kind} · ${a.action}${a.target ? " · " + a.target : ""}` }))) : note("Nothing logged yet."));
+        } catch (err) { toast(err.message); }
+      } }, "Show activity log"));
+      return [
+        card("Client can edit", note(w.client_can_edit ? "On: the client can add and import contacts, move records and add notes themselves." : "Off (done-for-you): the client sees everything, approves, ticks off tasks and raises change requests. Your agency team and automations do the rest."),
+          h("div", {}, h("button", { class: w.client_can_edit ? "btn small" : "btn small primary", type: "button", onclick: () => change(async () => { const r = await api("PATCH", `/workspaces/${w.id}`, { client_can_edit: !w.client_can_edit }); Object.assign(w, r.workspace); }, w.client_can_edit ? "Client can edit: off" : "Client can edit: on") }, w.client_can_edit ? "Turn off (done-for-you)" : "Turn on"))),
+        card("Activity log", log),
+        card("Closing", note(closing ? "Changes are stopped. The client can still read and download. Reopen to undo." : "Stops all changes now; the client keeps reading and downloading for 30 days, then everything is deleted."),
+          h("div", {}, closing ? h("button", { class: "btn small primary", type: "button", onclick: () => setStatus("active") }, "Reopen workspace") : armed("Close workspace", `Close ${w.name}? Data is deleted in 30 days`, () => setStatus("closing"), "btn small"))),
+      ];
+    },
+  };
 
   // ── Funnel builder screen (approved "Custom funnel builder" design) ──
   const EVENTS = [["enter", "On enter", "Runs the moment a record arrives here"], ["wait", "While waiting", "Runs once if a record sits here too long"], ["exit", "On exit", "Runs as the record moves on"]];

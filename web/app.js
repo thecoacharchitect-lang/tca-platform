@@ -619,7 +619,10 @@
     $("login").classList.add("hidden");
     $("shell").classList.remove("hidden");
     wsApi("GET", "/approvals").then((r) => { S.pending = r.items.length; renderMenu(S.pending); }).catch(() => {});
-    go(firstView());
+    // The client settings page can open straight on Marketing or its Connections.
+    const open = new URLSearchParams(location.search).get("open");
+    if (open === "connections") window.TCA.openConnections = true;
+    go(open === "connections" || open === "marketing" ? "marketing" : firstView());
   }
 
   async function start() {
