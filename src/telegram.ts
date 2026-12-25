@@ -169,6 +169,29 @@ export class TelegramBot implements ApprovalNotifier {
     return sent;
   }
 
+  /** Leads nobody has worked yet, on the days the agency chose after they arrived. Runs once a day. */
+  async followUpReminders(now = new Date()): Promise<number> {
+    let sent = 0;
+    const day = (at: number) => Math.floor((at + 330 * 60000) / 864e5);
+    for (const task of await this.db.select("workspace_tasks", { task_key: "marketing" })) {
+      const [row] = await this.db.select("marketing_settings", { workspace_id: task.workspace_id }, { limit: 1 });
+      const s = row?.data ?? {};
+      if (s.steps?.followup !== "auto" || s.schedule?.paused) continue;
+      const days: number[] = s.schedule?.followup_days ?? [1, 3, 7];
+      const due = (await this.db.select("marketing_leads", { workspace_id: task.workspace_id, status: "new" }, { limit: 1000 })).filter((l) => days.includes(day(now.getTime()) - day(Date.parse(l.created_at)))).length;
+      if (!due) continue;
+      const [ws] = await this.db.select("workspaces", { id: task.workspace_id }, { limit: 1 });
+      if (!ws || ws.status !== "active") continue;
+      const text = `<b>${esc(ws.name)}</b>: ${due} lead${due === 1 ? " is" : "s are"} waiting for a follow-up.`;
+      const buttons = this.appUrl.startsWith("https://") ? [[{ text: "Open leads", url: this.appUrl }]] : undefined;
+      for (const c of await this.chats(ws.id, ["owner", "approver"])) {
+        await this.api.send(c.telegram_chat_id, text, buttons);
+        sent++;
+      }
+    }
+    return sent;
+  }
+
   async dailySummary(now = new Date()): Promise<number> {
     let sent = 0;
     const since = now.getTime() - 864e5;

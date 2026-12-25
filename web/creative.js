@@ -44,8 +44,13 @@
     c.drawImage(photo, (W - w) / 2, (H - h) / 2, w, h);
   }
 
-  /** layout 0: dark field · 1: light field with a colour band · 2: accent field. A photo goes behind a shade. */
-  function slide({ brand, name, kicker, title, foot, page, layout, photo }) {
+  const mix = (a, b, t) => `#${[1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, "0")).join("")}`;
+  function disc(c, x, y, r, colour, alpha) { c.globalAlpha = alpha; c.fillStyle = colour; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); c.globalAlpha = 1; }
+  function ring(c, x, y, r, colour, alpha, width) { c.globalAlpha = alpha; c.strokeStyle = colour; c.lineWidth = width; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.stroke(); c.globalAlpha = 1; }
+  function pill(c, x, y, w, h, colour) { c.fillStyle = colour; c.beginPath(); c.roundRect(x, y, w, h, h / 2); c.fill(); }
+
+  /** layout 0: dark field · 1: light field · 2: accent field. A photo goes behind a shade. */
+  function slide({ brand, name, kicker, title, foot, page, layout, photo, number }) {
     const el = document.createElement("canvas");
     el.width = W; el.height = H;
     const c = el.getContext("2d");
@@ -53,28 +58,54 @@
     const look = photo ? 0 : layout % 3;
     const ground = [p.dark, p.light, p.accent][look];
     const ink = photo ? "#ffffff" : readable(ground);
-    c.fillStyle = ground; c.fillRect(0, 0, W, H);
+    const mark = look === 2 ? p.dark : p.accent; // the second colour on this ground
+
+    const back = c.createLinearGradient(0, 0, W, H);
+    back.addColorStop(0, ground); back.addColorStop(1, mix(ground, look === 0 ? "#000000" : p.accent, look === 1 ? 0.14 : 0.28));
+    c.fillStyle = back; c.fillRect(0, 0, W, H);
     if (photo) {
       cover(c, photo);
       const shade = c.createLinearGradient(0, 0, 0, H);
       shade.addColorStop(0, "rgba(0,0,0,.45)"); shade.addColorStop(0.45, "rgba(0,0,0,.35)"); shade.addColorStop(1, "rgba(0,0,0,.82)");
       c.fillStyle = shade; c.fillRect(0, 0, W, H);
-    } else if (look === 1) { c.fillStyle = p.dark; c.fillRect(0, 0, 28, H); }
-    else { c.fillStyle = look === 0 ? p.accent : p.dark; c.globalAlpha = 0.18; c.beginPath(); c.arc(W, 0, 430, 0, Math.PI * 2); c.fill(); c.globalAlpha = 1; }
+    } else {
+      disc(c, W - 20, 60, 270, mark, look === 1 ? 0.22 : 0.9);
+      ring(c, W - 20, 60, 345, mark, 0.35, 5);
+      ring(c, W - 20, 60, 420, mark, 0.16, 4);
+      disc(c, -80, H - 40, 260, mark, 0.14);
+      c.fillStyle = ink; c.globalAlpha = 0.16;
+      for (let x = 0; x < 6; x++) for (let y = 0; y < 4; y++) c.fillRect(W - PAD - 150 + x * 28, H - 420 + y * 28, 6, 6);
+      c.globalAlpha = 1;
+    }
 
     if (kicker) {
-      c.font = FONT(700, 34);
-      const label = kicker.toUpperCase().slice(0, 30), width = c.measureText(label).width + 56;
-      c.fillStyle = look === 2 && !photo ? p.dark : p.accent; c.fillRect(PAD, PAD, width, 70);
-      c.fillStyle = readable(look === 2 && !photo ? p.dark : p.accent); c.textBaseline = "middle"; c.fillText(label, PAD + 28, PAD + 37);
+      c.font = FONT(800, 34);
+      const label = kicker.toUpperCase().slice(0, 30), width = c.measureText(label).width + 72;
+      const chip = look === 2 ? p.dark : p.accent;
+      pill(c, PAD, PAD, width, 74, chip);
+      c.fillStyle = readable(chip); c.textBaseline = "middle"; c.fillText(label, PAD + 36, PAD + 39);
     }
-    const box = fit(c, title, W - PAD * 2, 700, 108, 44, 800);
-    write(c, box, PAD, photo ? H - 330 - box.lines.length * box.size * 1.22 : 300, ink, 800);
-    if (foot) write(c, fit(c, foot, W - PAD * 2, 110, 44, 28, 600), PAD, H - 290, ink, 600);
-    c.fillStyle = ink; c.globalAlpha = 0.35; c.fillRect(PAD, H - 160, W - PAD * 2, 3); c.globalAlpha = 1;
+    if (number) {
+      c.font = FONT(900, 190); c.fillStyle = mark === p.accent && look === 1 ? p.dark : mark; c.textBaseline = "alphabetic";
+      c.fillText(number, PAD, 430);
+    }
+    const box = fit(c, title, W - PAD * 2, number ? 470 : 600, number ? 84 : 118, 44, 900);
+    const height = box.lines.length * box.size * 1.22;
+    const top = number ? 500 : photo ? H - 360 - height : Math.max(330, 330 + (600 - height) / 2);
+    write(c, box, PAD, top, ink, 900);
+    c.fillStyle = photo ? p.accent : mark; c.fillRect(PAD, top + height + 24, 170, 14);
+
+    if (foot) {
+      const line = fit(c, foot, W - PAD * 2 - 80, 90, 40, 26, 800);
+      c.font = FONT(800, line.size);
+      const button = look === 2 ? p.dark : p.accent, lineHeight = line.size * 1.22, tall = line.lines.length * lineHeight + 44;
+      pill(c, PAD, H - 195 - tall, Math.max(...line.lines.map((l) => c.measureText(l).width)) + 80, tall, button);
+      write(c, line, PAD + 40, H - 195 - tall + 24, readable(button), 800);
+    }
+    c.fillStyle = ink; c.globalAlpha = 0.3; c.fillRect(PAD, H - 160, W - PAD * 2, 3); c.globalAlpha = 1;
     write(c, fit(c, name, 620, 50, 36, 22, 700), PAD, H - 130, ink, 700);
     if (brand.tagline) write(c, fit(c, brand.tagline, 760, 40, 26, 18, 500), PAD, H - 80, ink, 500);
-    if (page) { c.font = FONT(700, 30); c.fillStyle = ink; c.textAlign = "right"; c.fillText(page, W - PAD, H - 120); c.textAlign = "left"; }
+    if (page) { c.font = FONT(700, 30); c.fillStyle = ink; c.textAlign = "right"; c.textBaseline = "top"; c.fillText(page, W - PAD, H - 120); c.textAlign = "left"; }
     return el;
   }
 
@@ -92,7 +123,7 @@
       const total = points.length + 2;
       slides = [
         slide({ ...base, photo, title: post.title, foot: "Swipe", page: `1/${total}` }),
-        ...points.map((t, i) => slide({ ...base, layout: 1, title: t, page: `${i + 2}/${total}` })),
+        ...points.map((t, i) => slide({ ...base, layout: 1, title: t, number: String(i + 1).padStart(2, "0"), page: `${i + 2}/${total}` })),
         slide({ ...base, layout: 2, title: post.cta || post.title, page: `${total}/${total}` }),
       ];
     }

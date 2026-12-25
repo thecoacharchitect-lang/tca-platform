@@ -64,7 +64,8 @@ const COMMENT_DAYS = 14;
 
 /**
  * Turns keyword comments on published Facebook and Instagram posts into leads.
- * Only when the agency set "capture" to automatic. Nothing is ever replied from here.
+ * Only when the agency set "capture" to automatic. A new lead gets one reply under its comment,
+ * only when "reply" is automatic and the agency has written the words. Nothing is made up here.
  */
 export async function captureLeads(db: Db, ask: Publish, now = new Date()): Promise<number> {
   let added = 0;
@@ -77,6 +78,7 @@ export async function captureLeads(db: Db, ask: Publish, now = new Date()): Prom
     const s = row?.data ?? {};
     const words = keywords(String(s.keywords ?? ""));
     if (s.steps?.capture !== "auto" || !s.sources?.comments?.on || s.schedule?.paused || !words.length) continue;
+    const reply = s.steps?.reply === "auto" ? String(s.reply_text ?? "").trim() : "";
     const posts = (await db.select("marketing_posts", { workspace_id: ws, status: "posted" }, { order: { column: "post_date" }, limit: 100 })).filter((p) => String(p.post_date) >= since);
     for (const app of ["facebook", "instagram"]) {
       const ids = posts.map((p) => p.posted?.[app]).filter(Boolean).slice(0, 40);
@@ -89,6 +91,11 @@ export async function captureLeads(db: Db, ask: Publish, now = new Date()): Prom
         if (!hit || !c.id || (await db.count("marketing_leads", { workspace_id: ws, external_id }))) continue;
         await db.insert("marketing_leads", { workspace_id: ws, external_id, platform: app, source: "comments", keyword: hit[0], location: hit[1], name: String(c.name || "Unknown").slice(0, 200), contact: "", message: String(c.message).slice(0, 1000), hot: false, status: "new" });
         added++;
+        // The lead is saved first, so a comment is never answered twice. A failed reply is not retried.
+        if (reply) {
+          const sent = await ask(ws, { action: "reply", app, post_id: c.post_id, comment_id: c.id, caption: reply });
+          if (sent.status !== 200) console.error("reply failed", ws, app, String(sent.data.error ?? sent.status));
+        }
       }
     }
   }

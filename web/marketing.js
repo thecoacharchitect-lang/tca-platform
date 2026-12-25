@@ -331,6 +331,8 @@
 
     const words = input(s.keywords, { maxlength: "500", placeholder: "e.g. ARMENIA=Armenia, UAE=UAE" });
     read.push((out) => (out.keywords = words.value));
+    const replyText = input(s.reply_text, { rows: "3", maxlength: "500", placeholder: "e.g. Thank you. Please message us your dates and group size." });
+    read.push((out) => (out.reply_text = replyText.value));
 
     const steps = h("div", { class: "grid", style: "margin-top:6px" }, Object.entries(c.steps).map(([key, name]) => {
       const mode = select(Object.fromEntries(c.modes.map((m) => [m, MODE[m] || m])), s.steps[key]);
@@ -387,7 +389,7 @@
     } },
       h("p", { class: "muted", style: "margin-bottom:12px", text: "Posts are published only when the Posting step is Automatic and the client has approved them. Image posts and carousels can be made in the Calendar; videos are added by link." }),
       card("Platforms", "Switch on only the platforms this client uses.", platforms),
-      card("Where leads come from", "Each source that is on can feed one funnel.", sources, field("Ready-to-buy leads are handled by", hot), field("Comment keywords that make a lead", words)),
+      card("Where leads come from", "Each source that is on can feed one funnel.", sources, field("Ready-to-buy leads are handled by", hot), field("Comment keywords that make a lead", words), field("Reply sent under a keyword comment (empty sends nothing)", replyText)),
       card("How each step runs", null, steps),
       card("Posts per month", "The package quantity for each format.", quantities),
       card("Schedule", null, h("div", { style: "margin-top:8px" }, paused.el), schedule),

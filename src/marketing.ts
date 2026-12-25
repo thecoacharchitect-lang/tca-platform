@@ -30,6 +30,7 @@ export interface Settings {
   sources: Record<Keys<typeof SOURCES>, { on: boolean; funnel: string }>;
   hot_lead: Keys<typeof HANDLERS>;
   keywords: string;
+  reply_text: string;
   brand: { tagline: string; colours: string; fonts: string; tone: string; languages: string; audience: string; avoid: string; claims: string };
   contacts: { approver: string; lead_whatsapp: string; closer: string };
   quantities: Record<Keys<typeof FORMATS>, number>;
@@ -47,6 +48,7 @@ export function defaults(): Settings {
     sources: each(SOURCES, () => ({ on: false, funnel: "" })),
     hot_lead: "client_team",
     keywords: "",
+    reply_text: "",
     brand: { tagline: "", colours: "", fonts: "", tone: "", languages: "", audience: "", avoid: "", claims: "" },
     contacts: { approver: "", lead_whatsapp: "", closer: "" },
     quantities: each(FORMATS, () => 0),
@@ -100,7 +102,7 @@ function check(path: string, v: unknown, funnelKeys: string[]): string | null {
   const [group, , leaf] = path.split(".");
   const name = path.split(".").pop()!;
   if (path === "hot_lead") return oneOf(v, Object.keys(HANDLERS));
-  if (path === "keywords") return text(v, 500);
+  if (path === "keywords" || path === "reply_text") return text(v, 500);
   if (group === "steps") return oneOf(v, MODES);
   if (group === "quantities") return int(v, 0, 300);
   if (group === "mix") return int(v, 0, 100);

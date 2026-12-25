@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { world, asUser, asAdmin, USER_ID, type World } from "./kit";
 import { readDate, readPlan, matchKeyword, keywords, overLimit } from "../src/calendar";
+import { TelegramBot } from "../src/telegram";
 import { publishDue, captureLeads, istNow, type Publish } from "../src/publish";
 
 let w: World;
@@ -167,6 +168,31 @@ describe("publishing and leads", () => {
     expect((await agency("GET", "/marketing/report")).body).toMatchObject({ posts: { total: 1, by_status: { Posted: 1 } }, leads: { total: 1 } });
   });
 
+  it("answers a new keyword comment once, with the agency's own words", async () => {
+    await approved();
+    await publishDue(w.db, ok, at("2027-01-04T18:00:00"));
+    await agency("PUT", "/marketing/settings", { reply_text: "Thank you. Send us your dates." });
+    const sent: any[] = [];
+    const ask: Publish = async (_w, r) => {
+      if (r.action === "reply") return sent.push(r), { status: 200, data: { id: "9" } };
+      return { status: 200, data: { comments: r.app === "instagram" ? [{ id: "700001", post_id: "800001", name: "agent", message: "Armenia" }] : [] } };
+    };
+    await captureLeads(w.db, ask, at("2027-01-05T10:00:00"));
+    await captureLeads(w.db, ask, at("2027-01-05T10:15:00"));
+    expect(sent).toEqual([{ action: "reply", app: "instagram", post_id: "800001", comment_id: "700001", caption: "Thank you. Send us your dates." }]);
+  });
+
+  it("reminds the team about an untouched lead on the chosen days only", async () => {
+    await agency("POST", `/members`, { user_id: "22222222-2222-4222-8222-222222222222", role: "approver", telegram_chat_id: "555" });
+    await agency("PUT", "/marketing/settings", { keywords: "ARMENIA=Armenia" });
+    await agency("POST", "/marketing/leads/import", { platform: "linkedin", text: "Asha\tArmenia details" });
+    const bot = new TelegramBot(w.db, w.deps.telegram({} as any), {} as any, "https://app.example/app");
+    const after = (days: number) => new Date(Date.now() + days * 864e5);
+    expect(await bot.followUpReminders(after(2))).toBe(0);
+    expect(await bot.followUpReminders(after(3))).toBe(1);
+    expect(w.telegram.at(-1)!.text).toMatch(/1 lead is waiting/);
+  });
+
   it("comments pasted by hand become leads only with a keyword", async () => {
     await agency("PUT", "/marketing/settings", { keywords: "ARMENIA=Armenia" });
     const r = await agency("POST", "/marketing/leads/import", { platform: "linkedin", text: "Asha\tArmenia details\nRavi\tGood post" });
@@ -178,6 +204,14 @@ describe("publishing and leads", () => {
 describe("creatives", () => {
   afterEach(() => vi.unstubAllGlobals());
   const jpeg = btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xe0, 1, 2));
+  it("takes a full-size photo through the agency console", async () => {
+    vi.stubGlobal("fetch", async () => new Response("{}"));
+    await importPlan(plan(row("4 Jan", "Single image post", "A", "", "")));
+    const [id] = await ids();
+    const photo = btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xe0) + "a".repeat(600_000));
+    expect((await asAdmin(w, "POST", `/admin/workspaces/${ws}/marketing/posts/${id}/creative`, { image: photo })).status).toBe(201);
+  });
+
   it("stores only a real JPEG, only for the agency in done-for-you", async () => {
     const seen: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => (seen.push(url), new Response("{}")));

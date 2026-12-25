@@ -625,7 +625,7 @@ async function adminRoute(env: Env, deps: Deps, req: Request, parts: string[], u
   const method = req.method.toUpperCase();
   const db = deps.serviceDb(env);
   const outbox = makeOutbox(env, deps);
-  const body = async () => parseJson(await readBody(req));
+  const body = async () => parseJson(await readBody(req, parts[3] === "marketing" && parts[6] === "creative" ? MAX_BODY_CREATIVE : MAX_BODY));
 
   if (parts[1] === "overview" && parts.length === 2 && method === "GET") return json({ items: await overview(db) });
   // ── Template library: built-in industry funnels + the agency's saved ones ──
@@ -1093,6 +1093,7 @@ export default {
     const outbox = makeOutbox(env, defaultDeps);
     await planContent(engine(env));
     await makeBot(env, defaultDeps, outbox).approvalReminders();
+    await makeBot(env, defaultDeps, outbox).followUpReminders();
     await makeBot(env, defaultDeps, outbox).dailySummary();
     await purgeClosed(defaultDeps.serviceDb(env));
     await retention(defaultDeps.serviceDb(env));
