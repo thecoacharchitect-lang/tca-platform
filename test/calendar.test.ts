@@ -128,6 +128,19 @@ describe("publishing and leads", () => {
     expect((await posts())[0]).toMatchObject({ status: "posted", posted: { instagram: "instagram-1", facebook: "facebook-1" } });
   });
 
+  it("sends an approved Short to YouTube with its video link", async () => {
+    calls.length = 0;
+    await agency("PUT", "/marketing/settings", { platforms: { youtube: { on: true, time: "18:00" } }, steps: { posting: "auto" } });
+    await agency("POST", "/marketing/posts/import", { vertical: "video", year: 2027, text: plan(row("4 Jan", "Short", "Poll the room", "", "https://cdn.example.com/a.mp4")) });
+    const [id] = await ids();
+    await agency("POST", "/marketing/posts/send", { ids: [id] });
+    await decide(id, { decision: "approve" });
+    expect((await publishDue(w.db, ok, at("2027-01-04T18:00:00"))).posted).toBe(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ app: "youtube", format: "short", media: ["https://cdn.example.com/a.mp4"] });
+    expect((await posts())[0]).toMatchObject({ status: "posted", posted: { youtube: "youtube-1" } });
+  });
+
   it("publishes nothing when posting is manual, paused or unapproved", async () => {
     await approved({ steps: { posting: "manual" } });
     expect((await publishDue(w.db, ok, at("2027-01-04T19:00:00"))).posted).toBe(0);

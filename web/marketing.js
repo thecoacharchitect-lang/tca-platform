@@ -243,6 +243,7 @@
     facebook: { field: "Facebook Page ID", how: (p) => `In Meta Business settings, open Partners, add partner ${p} and share your Facebook Page with permission to create content.` },
     instagram: { field: "Instagram account ID", how: (p) => `In Meta Business settings, open Partners, add partner ${p} and share your Instagram business account.` },
     linkedin: { field: "LinkedIn Page ID", how: (p) => `On your LinkedIn Page, open Manage admins and add ${p} as a content admin.` },
+    youtube: { field: "YouTube channel ID", signinOnly: true },
     drive: { field: "Drive folder link", how: (p) => `In Google Drive, share your content folder with ${p} as Viewer.` },
   };
   const STATUS = (c) => !c ? ["o", "Not connected"] : c.status === "ok" ? ["v", "Connected"] : c.status === "broken" ? ["o", "Not working"] : ["o", "Not checked"];
@@ -270,7 +271,7 @@
         c ? h("div", { class: "muted", style: "overflow-wrap:anywhere", text: c.label }) : null,
         c && c.detail ? h("p", { style: "margin-top:6px", text: c.detail }) : null,
         c && c.checked_at ? h("div", { class: "muted", text: `Last checked ${new Date(c.checked_at).toLocaleString()}` }) : null,
-        h("p", { class: "muted", style: "margin-top:8px;overflow-wrap:anywhere", text: a.ready && a.partner ? info.how(a.partner) : agency ? (a.ready ? "Add the partner ID to the agency connection in Keystone to show the client's steps here." : "First add the agency account for this in Keystone.") : "Not available yet." }),
+        h("p", { class: "muted", style: "margin-top:8px;overflow-wrap:anywhere", text: info.signinOnly ? "Sign in with the Google account that owns the channel, allow uploads, then choose the channel." : a.ready && a.partner ? info.how(a.partner) : agency ? (a.ready ? "Add the partner ID to the agency connection in Keystone to show the client's steps here." : "First add the agency account for this in Keystone.") : "Not available yet." }),
       ];
       // The account owner's one button: sign in with the service, choose the page, done.
       if (!agency && a.signin) {
@@ -282,7 +283,7 @@
         kids.push(connect);
       }
       if (agency && a.signin) kids.push(h("p", { class: "muted", style: "margin-top:8px", text: "The client sees a Connect button here." }));
-      if (agency && a.ready) {
+      if (agency && a.ready && !info.signinOnly) {
         const asset = input(c ? c.asset : "", { required: true, maxlength: "500" });
         const save = h("button", { class: "btn small primary", type: "submit" }, "Save and check");
         const again = c ? h("button", { class: "btn small", type: "button", onclick: () => act(again, { action: "check", app: a.app }, "Checked") }, "Check again") : null;
@@ -295,7 +296,7 @@
       return h("div", { class: "card", style: "min-width:0" }, ...kids);
     });
     el.replaceChildren(bar,
-      h("p", { class: "muted", style: "margin-bottom:12px", text: "No passwords are needed or stored. Access can be withdrawn at any time. WhatsApp and YouTube are not available yet." }),
+      h("p", { class: "muted", style: "margin-bottom:12px", text: "No passwords are needed or stored. Access can be withdrawn at any time. WhatsApp is not available yet." }),
       h("div", { class: "grid" }, cards));
   }
 

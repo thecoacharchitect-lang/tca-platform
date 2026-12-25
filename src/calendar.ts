@@ -30,6 +30,7 @@ const AUTO: Record<string, Format[]> = {
   facebook: ["post", "carousel", "text", "motion_reel", "animated_reel", "faceless_reel", "clone_reel", "animated_post"],
   instagram: ["post", "carousel", "motion_reel", "animated_reel", "faceless_reel", "clone_reel", "animated_post"],
   linkedin: ["post", "text"],
+  youtube: ["short", "motion_reel", "animated_reel", "faceless_reel", "clone_reel"],
 };
 export const autoPlatforms = (format: string, platforms: string[]) => platforms.filter((p) => AUTO[p]?.includes(format as Format));
 

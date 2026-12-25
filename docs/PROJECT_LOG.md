@@ -197,3 +197,7 @@ Needs KEYSTONE_URL and KEYSTONE_SHARED_SECRET, and Keystone's migration 0003. No
 - Writing budget (owner's decision): $5 per client per month, $7 with agency approval for that month (`src/budget.ts`,
   table `marketing_usage`, Report tab). A failed rewrite or slide draft is tried once only.
 - Client Connect buttons (Meta, LinkedIn, Drive sign-in): built and tested with stand-ins; not live. See Keystone docs/CLIENT_CONNECTIONS.md.
+
+## 2026-12-26 — YouTube posting
+- YouTube Shorts can now be published automatically (formats: short and the four reel formats), through Keystone's new `youtube` connection. Connections page shows a YouTube card with a Connect button (sign-in only; no channel ID typing). Branch `youtube` (from `mm`), not merged, nothing deployed.
+- Needs the Keystone `youtube-connection` branch released first, plus the Google Cloud side (YouTube Data API v3, redirect URI, test user).
