@@ -12,7 +12,37 @@ import { affordable, charge, cost, monthOf } from "./budget";
 /** One prompt in, the model's text out; `spent` is told what it cost in US dollars. */
 export type Write = (system: string, prompt: string, spent?: (usd: number) => Promise<unknown>) => Promise<string>;
 /** Draws a post's images: JPEG bytes, one per slide. */
-export type Draw = (post: Row, brand: Row, name: string, layout: number) => Promise<Uint8Array[]>;
+export type Draw = (post: Row, brand: Row, name: string, layout: number, look: Look) => Promise<Uint8Array[]>;
+/** The client's own pictures for one post (data: links) and the number for its contact button. */
+export interface Look { photos: string[]; logo: string | null; phone: string }
+/** Fetches one library picture as a data: link, or nothing if it is not a picture that can be used. */
+export type Picture = (url: string) => Promise<string | null>;
+
+export const fetchPicture: Picture = async (url) => {
+  if (!url.startsWith("https://")) return null;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+    const type = (res.headers.get("content-type") ?? "").split(";")[0];
+    if (!res.ok || !/^image\/(jpeg|png|webp)$/.test(type) || Number(res.headers.get("content-length") ?? 0) > 6_000_000) return null;
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length > 6_000_000) return null;
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    return `data:${type};base64,${btoa(text)}`;
+  } catch {
+    return null;
+  }
+};
+
+/** Permitted library pictures for a post: photos named after its location (never another place's), and the logo. */
+export async function lookFor(media: Row[], post: Row, phone: string, picture: Picture): Promise<Look> {
+  const place = String(post.location ?? "").trim().toLowerCase();
+  const usable = media.filter((m) => m.rights_ok && typeof m.url === "string");
+  const photos = place ? usable.filter((m) => m.kind === "photo" && String(m.title).toLowerCase().includes(place)).slice(0, 5) : [];
+  const logo = usable.find((m) => m.kind === "logo");
+  const got = await Promise.all(photos.map((m) => picture(m.url)));
+  return { photos: got.filter((u): u is string => !!u), logo: logo ? await picture(logo.url) : null, phone };
+}
 export type Upload = (path: string, jpeg: Uint8Array) => Promise<string>;
 
 export const MODEL = "claude-sonnet-5-6";
@@ -114,7 +144,7 @@ export async function checked(write: Write, drafts: any[], known: string, format
   return good.filter((d) => !review.reject.includes(d.slot));
 }
 
-export interface EngineDeps { db: Db; write?: Write; draw?: Draw; upload?: Upload; now?: Date }
+export interface EngineDeps { db: Db; write?: Write; draw?: Draw; upload?: Upload; picture?: Picture; now?: Date }
 
 /** The writer for one client, with what it spends added to that client's month. */
 const metered = (db: Db, write: Write, ws: string, now: Date): Write => (system, prompt) => write(system, prompt, (usd) => charge(db, ws, monthOf(now), usd));
@@ -163,7 +193,7 @@ export async function planContent({ db, write, now = new Date() }: EngineDeps): 
 }
 
 /** Every 15 minutes: rewrite what the client sent back, make missing images, send what is ready. */
-export async function produceContent({ db, write, draw, upload, now = new Date() }: EngineDeps): Promise<{ rewritten: number; drawn: number; sent: number }> {
+export async function produceContent({ db, write, draw, upload, picture = fetchPicture, now = new Date() }: EngineDeps): Promise<{ rewritten: number; drawn: number; sent: number }> {
   const done = { rewritten: 0, drawn: 0, sent: 0 };
   let budget = 4; // drawing and writing are slow: a few per run, the rest next time
   for (const { ws, name, s } of await clients(db)) {
@@ -202,6 +232,7 @@ export async function produceContent({ db, write, draw, upload, now = new Date()
         }
       }
       if (s.steps?.creation === "auto" && draw && upload) {
+        const media = await db.select("marketing_media", { workspace_id: ws }, { limit: 500 });
         for (const p of await db.select("marketing_posts", { workspace_id: ws, status: "planned" }, { order: { column: "post_date", ascending: true }, limit: 200 })) {
           if (budget <= 0) break;
           if ((p.format !== "post" && p.format !== "carousel") || p.media_urls?.length || String(p.post_date) <= today(now) || String(p.needs ?? "").trim()) continue;
@@ -209,7 +240,8 @@ export async function produceContent({ db, write, draw, upload, now = new Date()
           budget--;
           try {
             const urls: string[] = [];
-            for (const jpeg of await draw(p, s.brand ?? {}, name, Number(String(p.post_date).slice(8)))) urls.push(await upload(`${ws}/${crypto.randomUUID()}.jpg`, jpeg));
+            const look = await lookFor(media, p, String(s.contacts?.lead_whatsapp ?? ""), picture);
+            for (const jpeg of await draw(p, s.brand ?? {}, name, Number(String(p.post_date).slice(8)), look)) urls.push(await upload(`${ws}/${crypto.randomUUID()}.jpg`, jpeg));
             await set(p.id, { media_urls: urls, error: "" }, "planned");
             done.drawn++;
           } catch (e) {

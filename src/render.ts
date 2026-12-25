@@ -4,7 +4,7 @@ import { GENERATED } from "./assets.generated";
 import type { Draw } from "./generate";
 
 export function browserDraw(binding: unknown): Draw {
-  return async (post, brand, name, layout) => {
+  return async (post, brand, name, layout, look) => {
     const browser = await puppeteer.launch(binding as any);
     try {
       const page = await browser.newPage();
@@ -14,7 +14,7 @@ export function browserDraw(binding: unknown): Draw {
         // Runs inside the headless browser.
         (p: any, o: any) => (globalThis as any).TCACreative.make(p, o),
         post as any,
-        { brand, name, layout } as any,
+        { brand, name, layout, ...look } as any,
       )) as string[];
       return images.map((b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
     } finally {

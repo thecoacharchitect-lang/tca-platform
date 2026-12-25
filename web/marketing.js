@@ -74,7 +74,14 @@
 
   // Draws a post's images, stores them, and puts their links on the post.
   async function makeImages(p, photo, layout) {
-    const slides = await window.TCACreative.make(p, { brand: M.d.settings?.brand, name: S.ws.name.replace(/ \(managing\)$/, ""), photo, layout });
+    // The library's own logo and this location's photos; a chosen background photo comes first.
+    const usable = (M.d.media || []).filter((m) => m.rights_ok);
+    const place = String(p.location || "").trim().toLowerCase();
+    const load = async (m) => { try { const r = await fetch(m.url); return r.ok ? await createImageBitmap(await r.blob()) : null; } catch { return null; } };
+    const own = place ? usable.filter((m) => m.kind === "photo" && m.title.toLowerCase().includes(place)).slice(0, 5) : [];
+    const photos = [photo, ...(await Promise.all(own.map(load)))].filter(Boolean);
+    const found = usable.find((m) => m.kind === "logo");
+    const slides = await window.TCACreative.make(p, { brand: M.d.settings?.brand, name: S.ws.name.replace(/ \(managing\)$/, ""), photos, logo: found ? await load(found) : null, phone: M.d.settings?.contacts?.lead_whatsapp || "", layout });
     const urls = [];
     for (const image of slides) urls.push((await wsApi("POST", `/marketing/posts/${p.id}/creative`, { image })).url);
     await wsApi("PATCH", `/marketing/posts/${p.id}`, { media_urls: urls });
