@@ -25,7 +25,8 @@ export function pageHeaders(type: string, supabaseUrl: string): Record<string, s
       "style-src 'self' https://fonts.googleapis.com",
       "font-src https://fonts.gstatic.com",
       "img-src 'self' data:",
-      `connect-src 'self'${supabase ? ` ${supabase}` : ""}`,
+      // The image maker reads library photos; Pexels is the one outside photo host allowed.
+      `connect-src 'self' https://images.pexels.com${supabase ? ` ${supabase}` : ""}`,
       "frame-ancestors 'none'",
       "base-uri 'none'",
       "form-action 'self'",

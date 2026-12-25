@@ -144,12 +144,14 @@
     [/dinner|food|meal|lunch|breakfast/i, "M6 3v18 M4 3v5a2 2 0 0 0 4 0V3 M17 3c-2 1-3 4-3 8h4v10 M18 3v8"],
   ];
   const parts = (line) => { const m = String(line).match(/^(.{2,40}?)\s*(?::|\s[-–—]\s)\s*(.+)$/); return m ? [m[1], m[2]] : [String(line), ""]; };
-  function infographic(k, title, points) {
+  function infographic(k, title, points, photo) {
     const [el, c] = sheet(k.p.light);
-    mark(c, k, W - PAD - 120, PAD, 120, k.p.dark);
-    const head = fit(c, title, 800, 270, 80, 40, 800, 1.08);
-    const under = write(c, head, PAD, 80, k.p.dark);
-    if (k.kicker) write(c, fit(c, k.kicker, 960, 60, 36, 24, 600), PAD, under + 20, k.p.main);
+    // With a location photo, the headline sits on it in a band above the points.
+    if (photo) { cover(c, photo, 0, 0, W, 412); c.fillStyle = rgba(k.p.dark, 0.58); c.fillRect(0, 0, W, 412); }
+    mark(c, k, W - PAD - 120, PAD, 120, photo ? "#ffffff" : k.p.dark);
+    const head = fit(c, title, 800, photo ? 240 : 270, 80, 40, 800, 1.08);
+    const under = write(c, head, PAD, photo ? 70 : 80, photo ? "#ffffff" : k.p.dark);
+    if (k.kicker) write(c, fit(c, k.kicker, 960, 60, 36, 24, 600), PAD, under + 20, photo ? k.p.gold : k.p.main);
     const rows = points.slice(0, 5), step = Math.min(178, 720 / rows.length), tall = step - 24;
     rows.forEach((line, i) => {
       const y = 430 + i * step, [name, detail] = parts(line);
@@ -184,19 +186,30 @@
   }
 
   // ── carousel ──
-  function first(k, title, photo, total) {
-    const [el, c] = sheet(k.p.main);
-    if (photo) { cover(c, photo); shade(c, k.p.dark, 500); }
-    mark(c, k, photo ? W - PAD - 110 : PAD, PAD, 110, "#ffffff");
-    const head = fit(c, title, 940, photo ? 440 : 760, photo ? 104 : 150, 48, 800, 1.08);
-    const top = photo ? 1190 - head.height : 330 + (760 - head.height) / 2;
-    if (k.kicker) {
-      const tag = fit(c, k.kicker, 700, 50, 34, 24, 700);
-      c.font = FONT(700, tag.size);
-      round(c, 70, top - 90, c.measureText(tag.lines[0]).width + 52, 62, 31, photo ? k.p.main : k.p.dark);
-      write(c, tag, 96, top - 59 - tag.height / 2, "#ffffff");
+  // "Travel agents, ..." names who it is for: that goes under the headline, as on the approved cover.
+  function audience(title, place) {
+    const m = String(title).match(/^([^,.?!]{0,30}?\b(?:agents|owners|planners)),\s+(.+)$/i);
+    if (!m) return [String(title), place];
+    const who = `for ${m[1].toLowerCase()}`;
+    return [m[2][0].toUpperCase() + m[2].slice(1), place ? `${place} · ${who}` : who[0].toUpperCase() + who.slice(1)];
+  }
+  // The cover: headline on a light band, the picture under it, a dark strip for the dots.
+  function first(k, title, photo, art, total) {
+    const [el, c] = sheet(k.p.light);
+    if (art) cover(c, art); // cover art is drawn whole, with the headline in its open sky
+    const [headline, line] = audience(title, k.kicker);
+    const head = fit(c, headline, 960, 250, 104, 52, 800, 1.08);
+    const under = write(c, head, W / 2, 70, k.p.dark, "center");
+    let bottom = under;
+    if (line) bottom = write(c, fit(c, line, 960, 60, 46, 28, 700), W / 2, under + 24, k.p.main, "center");
+    const top = bottom + 30;
+    if (!art) {
+      cover(c, photo, 0, top, W, 1215 - top);
+      const fade = c.createLinearGradient(0, top, 0, top + 190);
+      fade.addColorStop(0, rgba(k.p.light, 1)); fade.addColorStop(1, rgba(k.p.light, 0));
+      c.fillStyle = fade; c.fillRect(0, top, W, 190);
     }
-    write(c, head, 70, top, "#ffffff");
+    c.fillStyle = k.p.dark; c.fillRect(0, 1215, W, H - 1215);
     progress(c, k, 0, total);
     return el;
   }
@@ -220,10 +233,11 @@
   function last(k, title, total) {
     const [el, c] = sheet(k.p.main);
     mark(c, k, 390, 110, 300, "#ffffff");
-    const head = fit(c, k.tagline ? k.tagline.replace(/([.?!])\s+/g, "$1\n") : title, 940, 330, 92, 44, 800, 1.15);
+    const head = fit(c, k.tagline ? k.tagline.replace(/([.?!])\s+/g, "$1\n") : title, 940, 260, 92, 44, 800, 1.15);
     const under = write(c, head, W / 2, 480, "#ffffff", "center");
-    if (k.cta) write(c, fit(c, k.cta, 920, 140, 42, 26, 600, 1.4), W / 2, under + 50, "#ffffff", "center");
-    button(c, k, "#ffffff", k.p.main, 1060);
+    if (k.services.length) write(c, fit(c, k.services.join("\n"), 920, 200, 42, 26, 600, 1.6), W / 2, Math.max(760, under + 30), "#ffffff", "center");
+    button(c, k, "#ffffff", k.p.main, 990);
+    if (k.cta) write(c, fit(c, k.cta, 920, 110, 36, 24, 500, 1.4), W / 2, 1125, "#ffffff", "center");
     progress(c, k, total - 1, total);
     return el;
   }
@@ -232,26 +246,37 @@
    * The finished slides of one post as JPEG base64 (no "data:" prefix).
    * photos: pictures of this post's own location. logo and phone are the client's.
    */
-  async function make(post, { brand = {}, name, photos = [], logo = null, phone = "", layout = 0 }) {
+  async function make(post, { brand = {}, name, photos = [], titles = [], art = null, logo = null, phone = "", layout = 0 }) {
     if (post.format !== "post" && post.format !== "carousel") throw new Error("only image posts and carousels are made here");
     const written = post.slides?.length ? post.slides : post.format === "carousel" ? String(post.caption || "").split(/\n+/) : [];
     const points = written.map((t) => t.trim()).filter((t) => t && t !== post.title && t !== post.cta).slice(0, 8);
     if (post.format === "carousel" && points.length < 2) throw new Error("write the slide text in the caption, one line per slide, at least two lines");
     await fonts(brand.fonts, [post.title, post.cta, post.location, name, brand.tagline, ...points].join(" ") || "Aa");
     const pics = (await Promise.all(photos.map(picture))).filter(Boolean);
-    const k = { p: palette(brand.colours), name, phone, cta: post.cta || "", tagline: brand.tagline || "", kicker: post.location || "", logo: await picture(logo) };
+    const [promise, ...services] = String(brand.tagline || "").split("|").map((t) => t.trim());
+    const k = { p: palette(brand.colours), name, phone, cta: post.cta || "", tagline: promise || "", services: services.filter(Boolean), kicker: post.location || "", logo: await picture(logo) };
     const n = Math.abs(Number(layout) || 0);
     let slides;
     if (post.format === "post") {
-      if (points.length >= 2) slides = [infographic(k, post.title, points)];
+      // A post about a location always shows that location.
+      if (!pics.length && k.kicker) throw new Error(`add photos of ${k.kicker} under Photos and videos first`);
+      if (points.length >= 2) slides = [infographic(k, post.title, points, pics[0])];
       else if (pics.length >= 4 && n % 3 === 1) slides = [collage(k, post.title, pics)];
-      else if (pics.length && n % 3 !== 2) slides = [photoLed(k, post.title, pics[n % pics.length])];
+      else if (pics.length) slides = [photoLed(k, post.title, pics[0])];
       else slides = [typography(k, post.title, n % 2 ? k.p.dark : k.p.main, k.kicker)];
     } else {
+      // A carousel is one photo per point: without this location's pictures it is not made at all.
+      if (!pics.length) throw new Error(`add photos of ${post.location || "this location"} under Photos and videos first`);
       const total = points.length + 2;
+      // Each point gets the picture named after it, else the next one in turn.
+      const own = (line, i) => {
+        const name = parts(line)[0].toLowerCase();
+        const at = titles.findIndex((t) => String(t || "").toLowerCase().includes(name));
+        return at >= 0 && pics[at] ? pics[at] : pics[i % pics.length];
+      };
       slides = [
-        first(k, post.title, pics[0], total),
-        ...points.map((t, i) => point(k, t, pics.length ? pics[(i + 1) % pics.length] : null, i + 1, total)),
+        first(k, post.title, pics[0], await picture(art), total),
+        ...points.map((t, i) => point(k, t, own(t, i), i + 1, total)),
         last(k, post.title, total),
       ];
     }

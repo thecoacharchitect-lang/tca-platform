@@ -78,10 +78,18 @@
     const usable = (M.d.media || []).filter((m) => m.rights_ok);
     const place = String(p.location || "").trim().toLowerCase();
     const load = async (m) => { try { const r = await fetch(m.url); return r.ok ? await createImageBitmap(await r.blob()) : null; } catch { return null; } };
-    const own = place ? usable.filter((m) => m.kind === "photo" && m.title.toLowerCase().includes(place)).slice(0, 5) : [];
-    const photos = [photo, ...(await Promise.all(own.map(load)))].filter(Boolean);
+    // A picture titled "... cover" is the carousel's cover art; the rest are the photos.
+    const here = place ? usable.filter((m) => m.kind === "photo" && m.title.toLowerCase().includes(place)) : [];
+    const isCover = (m) => /\bcover\b/i.test(m.title);
+    const rest = here.filter((m) => !isCover(m));
+    // The starting photo follows the post's date, so posts of one location do not repeat a picture.
+    const start = rest.length ? Math.floor(Date.parse(p.post_date) / 864e5) % rest.length || 0 : 0;
+    const own = await Promise.all([...rest.slice(start), ...rest.slice(0, start)].slice(0, 10).map(async (m) => ({ title: m.title, img: await load(m) })));
+    const all = [{ title: "", img: photo }, ...own].filter((x) => x.img);
+    const photos = all.map((x) => x.img), titles = all.map((x) => x.title);
+    const coverArt = here.find(isCover);
     const found = usable.find((m) => m.kind === "logo");
-    const slides = await window.TCACreative.make(p, { brand: M.d.settings?.brand, name: S.ws.name.replace(/ \(managing\)$/, ""), photos, logo: found ? await load(found) : null, phone: M.d.settings?.contacts?.lead_whatsapp || "", layout });
+    const slides = await window.TCACreative.make(p, { brand: M.d.settings?.brand, name: S.ws.name.replace(/ \(managing\)$/, ""), photos, titles, art: coverArt ? await load(coverArt) : null, logo: found ? await load(found) : null, phone: M.d.settings?.contacts?.lead_whatsapp || "", layout });
     const urls = [];
     for (const image of slides) urls.push((await wsApi("POST", `/marketing/posts/${p.id}/creative`, { image })).url);
     await wsApi("PATCH", `/marketing/posts/${p.id}`, { media_urls: urls });
@@ -439,7 +447,29 @@
         i.url ? h("a", { href: i.url, target: "_blank", rel: "noopener noreferrer", text: "Open link" }) : null,
         can ? h("div", { class: "row", style: "margin-top:10px" }, h("button", { class: "btn small", type: "button", onclick: () => { M.edit = i; draw(el); } }, "Edit"), remove) : null);
     })) : h("div", { class: "card" }, h("p", { text: L.empty }));
-    return h("div", {}, note, add, list);
+    return h("div", {}, note, add, list, can && tab === "media" ? many(el) : null);
+  }
+
+  // Many photos at once: one "Name | https://link" per line.
+  function many(el) {
+    const rows = input("", { rows: "6", placeholder: "Armenia Tatev monastery | https://..." });
+    const ok = tick("We have permission to use them", false);
+    const add = h("button", { class: "btn small", type: "button", onclick: async () => {
+      const lines = rows.value.split("\n").map((t) => t.trim()).filter(Boolean);
+      const bad = lines.find((t) => !/^[^|]+\|\s*https:\/\/\S+$/.test(t));
+      if (!lines.length || bad) return toast(bad ? `Write each line as Name | https://link: ${bad.slice(0, 60)}` : "Paste the list first");
+      add.disabled = true;
+      let done = 0;
+      try {
+        for (const line of lines) {
+          const [title, url] = line.split("|").map((t) => t.trim());
+          if (!M.d.media.some((x) => x.url === url)) { await wsApi("POST", "/marketing/media", { kind: "photo", title, url, rights_ok: ok.box.checked }); done++; }
+        }
+        toast(`Added ${done} photo${done === 1 ? "" : "s"}`);
+      } catch (err) { toast(`Added ${done}, then: ${err.message}`); }
+      await reload(el);
+    } }, "Add all");
+    return h("div", { class: "card", style: "margin-top:16px" }, h("h3", { text: "Add many photos" }), field("One per line: Name | link", rows), h("div", { style: "margin-top:10px" }, ok.el), h("div", { class: "row", style: "margin-top:12px" }, add));
   }
 
   function form(el, tab, item) {
