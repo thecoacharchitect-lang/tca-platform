@@ -11,6 +11,7 @@ import { TASKS, workRoute } from "./work";
 import { telegramHookSecret, bearer, jwtSub, looksLikeLiveJwt, safeEqual, verifyKeystone } from "./auth";
 import { Approvals, type Decision } from "./approvals";
 import { marketingRoute } from "./marketing";
+import { publicRecording, removeRecordingFiles, supabaseVault, sweepRecordings, type Vault } from "./recordings";
 import { connectionsCall } from "./connections";
 import { publishDue, captureLeads, keystonePublish } from "./publish";
 import { planContent, produceContent, claudeWriter } from "./generate";
@@ -71,6 +72,8 @@ export interface Deps {
   findUser(env: Env, email: string): Promise<string | null>;
   /** A person's email, for the agency console (service key). */
   lookupUser(env: Env, id: string): Promise<{ email?: string } | null>;
+  /** The private folder for clone recordings. */
+  vault(env: Env): Vault;
   /** True when this key may make another request now. */
   allow(env: Env, key: string): Promise<boolean>;
 }
@@ -116,6 +119,7 @@ const defaultDeps: Deps = {
     const u = (await res.json()) as Row;
     return { email: u?.email };
   },
+  vault: (env) => supabaseVault(env.SUPABASE_URL, env.SUPABASE_SERVICE_KEY),
   async allow(env, key) {
     if (!env.RATE_LIMITER) return true;
     return (await env.RATE_LIMITER.limit({ key })).success;
@@ -309,7 +313,7 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
 
   // Marketing module. Comes after the done-for-you check above, so that rule applies to it too.
   if (a === "marketing" && c.actor !== "automation") {
-    return marketingRoute({ db: c.db, svc: c.deps.serviceDb(c.env), upload: (path, image, type) => uploadCreative(c.env, path, image, type), wsId: c.wsId, userId: c.userId, method, body: c.body, agency: !!c.agency || (!c.token && c.actor === "agency"), clientCanEdit: wsRow.client_can_edit === true, connections: (req2) => connectionsCall(c.env, c.wsId, req2.action === "connect" ? { ...req2, business: wsRow.name, back: `${(c.env.APP_URL || c.url.origin).replace(/\/+$/, "")}/app?open=connections&ws=${c.wsId}` } : req2) }, rest.slice(1));
+    return marketingRoute({ db: c.db, svc: c.deps.serviceDb(c.env), vault: c.deps.vault(c.env), upload: (path, image, type) => uploadCreative(c.env, path, image, type), wsId: c.wsId, userId: c.userId, method, body: c.body, agency: !!c.agency || (!c.token && c.actor === "agency"), clientCanEdit: wsRow.client_can_edit === true, connections: (req2) => connectionsCall(c.env, c.wsId, req2.action === "connect" ? { ...req2, business: wsRow.name, back: `${(c.env.APP_URL || c.url.origin).replace(/\/+$/, "")}/app?open=connections&ws=${c.wsId}` } : req2) }, rest.slice(1));
   }
 
   // ── Funnels ──
@@ -927,11 +931,13 @@ async function markOrderPaid(c: Ctx, engine: FunnelEngine, orderId: string): Pro
 }
 
 /** Deletes every workspace that is closing and past its deletion date (all its data goes with it). */
-export async function purgeClosed(db: Db, now = new Date()): Promise<string[]> {
+export async function purgeClosed(db: Db, now = new Date(), vault?: Vault): Promise<string[]> {
   const today = now.toISOString().slice(0, 10);
   const gone: string[] = [];
   for (const ws of await db.select("workspaces", { status: "closing" })) {
     if (ws.delete_after && ws.delete_after < today) {
+      // Files are not removed by the database, so they go first.
+      if (vault) await removeRecordingFiles(db, vault, ws.id);
       await db.deleteWhere("workspaces", { id: ws.id });
       await audit(db, { workspace_id: null, actor_kind: "system", action: "workspace.deleted", target: ws.slug, detail: { id: ws.id, delete_after: ws.delete_after } });
       gone.push(ws.slug);
@@ -962,6 +968,28 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
       const asset = ASSETS[`legal/${parts[1]}`];
       if (!asset) return fail(404, "Not found");
       return new Response(asset.body, { headers: pageHeaders(asset.type, env.SUPABASE_URL) });
+    }
+
+    // ── Clone recording page: no login, the secret link is the key ──
+    if (method === "GET" && parts[0] === "record") {
+      const name = parts.length === 1 ? "record.html" : parts.length === 2 && /^record(-quality)?\.js$|^record\.css$/.test(parts[1]) ? parts[1] : "";
+      const asset = name ? ASSETS[name] : undefined;
+      if (!asset) return fail(404, "Not found");
+      return new Response(asset.body, { headers: pageHeaders(asset.type, env.SUPABASE_URL, { camera: true }) });
+    }
+    if (parts[0] === "record-api" && parts.length === 2) {
+      const ip = req.headers.get("CF-Connecting-IP") ?? "local";
+      if (!(await deps.allow(env, `record:${ip}`))) return fail(429, "Too many requests, wait a minute");
+      const db = deps.serviceDb(env);
+      return await publicRecording({
+        db, vault: deps.vault(env), token: req.headers.get("X-Record-Token") ?? "", method, anonKey: env.SUPABASE_ANON_KEY, json,
+        body: async () => parseJson(await readBody(req, 4096)),
+        active: async (id) => {
+          const [w] = await db.select("workspaces", { id }, { limit: 1 });
+          const on = await db.select("workspace_tasks", { workspace_id: id, task_key: "marketing" }, { limit: 1 });
+          return w && w.status !== "closing" && on.length ? { name: String(w.name) } : null;
+        },
+      }, parts[1]);
     }
 
     // ── Client dashboard API ──
@@ -1095,7 +1123,9 @@ export default {
     await makeBot(env, defaultDeps, outbox).approvalReminders();
     await makeBot(env, defaultDeps, outbox).followUpReminders();
     await makeBot(env, defaultDeps, outbox).dailySummary();
-    await purgeClosed(defaultDeps.serviceDb(env));
+    await purgeClosed(defaultDeps.serviceDb(env), new Date(), defaultDeps.vault(env));
+    // Never let a storage hiccup (or a table not yet created) stop the rest of the daily work.
+    await sweepRecordings(defaultDeps.serviceDb(env), defaultDeps.vault(env)).catch((err) => console.error("recording sweep failed", err instanceof Error ? err.message : err));
     await retention(defaultDeps.serviceDb(env));
   },
 };

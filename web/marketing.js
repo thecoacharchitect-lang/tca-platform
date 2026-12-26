@@ -38,11 +38,12 @@
   }
 
   function draw(el) {
-    const tabs = [["calendar", "Calendar"], ["leads", "Leads"], ["report", "Report"], M.d.can_setup && ["setup", "Setup"], ["items", "Offers and topics"], ["media", "Photos and videos"], ["connections", "Connections"]].filter(Boolean);
+    const tabs = [["calendar", "Calendar"], ["leads", "Leads"], ["report", "Report"], M.d.can_setup && ["setup", "Setup"], ["items", "Offers and topics"], ["media", "Photos and videos"], ["connections", "Connections"], M.d.can_setup && ["recordings", "Clone recordings"]].filter(Boolean);
     if (!tabs.some(([k]) => k === M.tab)) M.tab = tabs[0][0];
     const bar = h("div", { class: "row", role: "tablist", style: "margin-bottom:14px" }, tabs.map(([k, label]) =>
       h("button", { class: `btn small${k === M.tab ? " primary" : ""}`, type: "button", role: "tab", "aria-selected": String(k === M.tab), onclick: () => { M.tab = k; M.edit = null; M.post = null; draw(el); } }, label)));
     if (M.tab === "connections") return connections(el, bar);
+    if (M.tab === "recordings") return recordings(el, bar);
     if (LIVE[M.tab]) return loadTab(el, bar, M.tab);
     el.replaceChildren(bar, M.tab === "setup" ? setup(el) : library(el, M.tab));
   }
@@ -275,6 +276,64 @@
     drive: { field: "Drive folder link", how: (p) => `In Google Drive, share your content folder with ${p} as Viewer.` },
   };
   const STATUS = (c) => !c ? ["o", "Not connected"] : c.status === "ok" ? ["v", "Connected"] : c.status === "broken" ? ["o", "Not working"] : ["o", "Not checked"];
+
+  // ── clone recordings (agency only): send a person a private link, then see what came in ──
+  async function recordings(el, bar) {
+    const ws = S.ws.id, here = () => S.ws.id === ws && M.tab === "recordings";
+    el.replaceChildren(bar, h("p", { class: "muted", text: "Loading..." }));
+    let d;
+    try { d = await wsApi("GET", "/marketing/recordings"); } catch (err) { if (here()) el.replaceChildren(bar, h("div", { class: "card" }, h("p", { text: err.message }))); return; }
+    if (!here()) return;
+    const linkBox = h("div", {});
+    // The link is shown once: only its fingerprint is stored.
+    const show = (name, token) => {
+      const url = `${location.origin}/record#${token}`;
+      const out = input(url, { readonly: true });
+      linkBox.replaceChildren(card(`Link for ${name}`, "Copy it now and send it to them. It is shown only once.", out,
+        h("button", { class: "btn small primary", type: "button", style: "margin-top:10px", onclick: async () => { try { await navigator.clipboard.writeText(url); toast("Link copied"); } catch { out.select(); toast("Select and copy the link"); } } }, "Copy link")));
+      linkBox.scrollIntoView({ block: "nearest" });
+    };
+    const name = input("", { maxlength: "120", required: true, placeholder: "Person who will record" });
+    const language = select(Object.fromEntries(Object.keys(d.scripts).map((k) => [k, k])), "English");
+    const script = input(d.scripts[language.value], { rows: "8", maxlength: "3000" });
+    language.onchange = () => { script.value = d.scripts[language.value]; };
+    const days = number(7, 1, 30);
+    const make = h("button", { class: "btn small primary", type: "submit", style: "margin-top:12px" }, "Create link");
+    const form = h("form", { onsubmit: async (e) => {
+      e.preventDefault(); make.disabled = true;
+      try {
+        const r = await wsApi("POST", "/marketing/recordings", { name: name.value, language: language.value, script: script.value, days: Number(days.value) });
+        await recordings(el, bar);
+        el.querySelector("[data-links]").dispatchEvent(new CustomEvent("link", { detail: { name: r.item.name, token: r.token } }));
+      } catch (err) { toast(err.message); make.disabled = false; }
+    } }, field("Name", name), field("Language", language), field("Script they will read (about 1 minute)", script), field("Link works for (days)", days), make);
+    linkBox.dataset.links = "1";
+    linkBox.addEventListener("link", (e) => show(e.detail.name, e.detail.token));
+    const rows = d.items.map((r) => {
+      const files = h("div", { style: "margin-top:10px" });
+      const open = h("button", { class: "btn small", type: "button", onclick: async () => {
+        try {
+          const f = await wsApi("GET", `/marketing/recordings/${r.id}/files`);
+          files.replaceChildren(h("p", { class: "muted", text: "These links work for 10 minutes." }), h("div", { class: "row" }, f.items.map((x) => h("a", { class: "btn small", href: x.url, target: "_blank", rel: "noopener noreferrer", text: x.label }))));
+        } catch (err) { toast(err.message); }
+      } }, "View files");
+      const again = h("button", { class: "btn small", type: "button", onclick: async () => {
+        try { const x = await wsApi("POST", `/marketing/recordings/${r.id}/link`, {}); show(x.item.name, x.token); } catch (err) { toast(err.message); }
+      } }, "New link");
+      const remove = armed("Delete", "Delete for good?", async () => {
+        try { await wsApi("DELETE", `/marketing/recordings/${r.id}`); toast("Deleted"); await recordings(el, bar); } catch (err) { toast(err.message); }
+      });
+      return h("div", { class: "card" },
+        h("div", { class: "row", style: "justify-content:space-between" }, h("span", { class: "kind", text: r.language }), h("span", { class: `badge ${r.status === "submitted" ? "v" : "o"}`, text: { submitted: "Received", waiting: "Waiting", expired: "Link expired" }[r.status] })),
+        h("h3", { style: "margin:6px 0;overflow-wrap:anywhere", text: r.name }),
+        h("div", { class: "muted", text: r.consent_at ? `Consent given by ${r.consent_name} on ${day(r.consent_at.slice(0, 10))}` : "No consent yet" }),
+        r.quality.length ? h("p", { style: "margin:8px 0 0;font-size:13px", text: `Quality to check: ${r.quality.join("; ")}` }) : r.status === "submitted" ? h("p", { class: "muted", style: "margin:8px 0 0", text: "Passed the light, clarity and sound checks" }) : null,
+        h("div", { class: "row", style: "margin-top:10px" }, r.files.length ? open : null, r.status === "submitted" ? null : again, remove),
+        files);
+    });
+    el.replaceChildren(bar, linkBox, card("New recording link", "They open it on a phone or laptop, agree, take 3 photos and read the script. No login needed.", form),
+      rows.length ? h("div", { class: "grid" }, rows) : h("div", { class: "card" }, h("p", { text: "No recordings yet." })));
+  }
 
   async function connections(el, bar) {
     el.replaceChildren(bar, h("p", { class: "muted", text: "Loading..." }));

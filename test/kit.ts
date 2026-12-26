@@ -30,11 +30,13 @@ export interface World {
   telegram: { chat: string; text: string; buttons?: any }[];
   answers: string[];
   limits: { blocked: Set<string> };
+  /** The private recording folder: path → size. */
+  files: Map<string, number>;
 }
 
 export function world(): World {
   const db = new MemoryDb();
-  const w: World = { db, deps: undefined as any, sent: [], failSends: { on: false }, retries: [], timers: [], telegram: [], answers: [], limits: { blocked: new Set() } };
+  const w: World = { db, deps: undefined as any, sent: [], failSends: { on: false }, retries: [], timers: [], telegram: [], answers: [], limits: { blocked: new Set() }, files: new Map() };
   const tg: TelegramApi = {
     async send(chat, text, buttons) {
       w.telegram.push({ chat, text, buttons });
@@ -69,6 +71,12 @@ export function world(): World {
     inviteUser: async () => "bbbbbbbb-0000-4000-8000-000000000009",
     findUser: async () => null,
     lookupUser: async (_env, id) => ({ email: `${id.slice(0, 4)}@example.com` }),
+    vault: () => ({
+      signUpload: async (path) => `https://db.example/upload/${path}`,
+      signDownload: async (path) => `https://db.example/signed/${path}`,
+      list: async (folder) => [...w.files].filter(([p]) => p.startsWith(`${folder}/`)).map(([path, size]) => ({ path, size })),
+      remove: async (paths) => void paths.forEach((p) => w.files.delete(p)),
+    }),
     allow: async (_env, key) => !w.limits.blocked.has(key),
   };
   return w;

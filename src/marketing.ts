@@ -10,6 +10,7 @@ import type { Db, Row } from "./db";
 import { ValidationError, validate, type Field } from "./schema";
 import { canView, canWork, who } from "./work";
 import { calendarRoute } from "./calendar";
+import { agencyRecordings, type Vault } from "./recordings";
 
 export const TASK = "marketing";
 export const PLATFORMS = { instagram: "Instagram", facebook: "Facebook", linkedin: "LinkedIn", youtube: "YouTube Shorts" } as const;
@@ -146,6 +147,8 @@ export interface MarketingCtx {
   /** System access, for calendar and lead writes after the checks here. */
   svc: Db;
   upload: (path: string, image: Uint8Array, type?: string) => Promise<string>;
+  /** The private folder for clone recordings. */
+  vault: Vault;
   wsId: string;
   userId: string | null;
   method: string;
@@ -198,6 +201,12 @@ export async function marketingRoute(x: MarketingCtx, rest: string[]): Promise<R
     const settings = current(await stored());
     const res = await calendarRoute({ db: x.db, svc: x.svc, wsId: x.wsId, userId: x.userId, method: x.method, body: x.body, agency: x.agency, canPlan: canEditLibrary, canDecide: !x.agency && !!x.userId && canWork(w, TASK), settings, json, upload: x.upload }, rest);
     if (res) return res;
+  }
+
+  // Faces and voices: the agency only.
+  if (a === "recordings") {
+    if (!x.agency) return fail(403, "Your agency looks after this.");
+    return agencyRecordings({ db: x.svc, vault: x.vault, wsId: x.wsId, userId: x.userId, method: x.method, body: x.body, json }, rest.slice(1));
   }
 
   // Connected accounts: a client person presses Connect to sign in; everything else is the agency's.
