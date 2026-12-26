@@ -82,14 +82,27 @@
     const here = place ? usable.filter((m) => m.kind === "photo" && m.title.toLowerCase().includes(place)) : [];
     const isCover = (m) => /\bcover\b/i.test(m.title);
     const rest = here.filter((m) => !isCover(m));
-    // The starting photo follows the post's date, so posts of one location do not repeat a picture.
-    const start = rest.length ? Math.floor(Date.parse(p.post_date) / 864e5) % rest.length || 0 : 0;
-    const own = await Promise.all([...rest.slice(start), ...rest.slice(0, start)].slice(0, 10).map(async (m) => ({ title: m.title, img: await load(m) })));
+    // Pictures needed by a post: one, or a carousel's cover and one per line.
+    const need = (q) => { const n = window.TCACreative.points(q).length; return q.format === "post" ? 1 : q.format === "carousel" && n >= 2 ? n + 1 : 0; };
+    // Turns are counted over every image post of this location, so a picture comes back only after the others.
+    const before = (M.posts || []).filter((q) => String(q.location || "").trim().toLowerCase() === place && (q.post_date < p.post_date || (q.post_date === p.post_date && q.id < p.id)));
+    const start = before.reduce((sum, q) => sum + need(q), 0);
+    const lines = p.format === "carousel" ? ["", ...window.TCACreative.points(p)] : [p.title];
+    const chosen = rest.length ? window.TCACreative.choose(lines, rest.map((m) => m.title), start).map((i) => rest[i]) : [];
+    // A single post may be a collage, so it gets a few more than its own.
+    const spare = p.format === "post" ? rest.filter((m) => !chosen.includes(m) && !/\(detail\)/i.test(m.title)) : [];
+    const from = spare.length ? (start + 1) % spare.length : 0;
+    const wanted = [...chosen, ...[...spare.slice(from), ...spare.slice(0, from)].slice(0, 3)];
+    const own = await Promise.all(wanted.map(async (m) => ({ title: m.title, img: await load(m) })));
     const all = [{ title: "", img: photo }, ...own].filter((x) => x.img);
+    // A chosen background photo is the cover; the slides keep their own pictures.
+    if (photo && p.format === "carousel") all.splice(1, 1);
     const photos = all.map((x) => x.img), titles = all.map((x) => x.title);
     const coverArt = here.find(isCover);
-    const found = usable.find((m) => m.kind === "logo");
-    const slides = await window.TCACreative.make(p, { brand: M.d.settings?.brand, name: S.ws.name.replace(/ \(managing\)$/, ""), photos, titles, art: coverArt ? await load(coverArt) : null, logo: found ? await load(found) : null, phone: M.d.settings?.contacts?.lead_whatsapp || "", layout });
+    // The newest logo that opens is used, so a link that no longer works does not hide it.
+    let logo = null;
+    for (const m of usable.filter((m) => m.kind === "logo").reverse()) if ((logo = await load(m))) break;
+    const slides = await window.TCACreative.make(p, { brand: M.d.settings?.brand, name: S.ws.name.replace(/ \(managing\)$/, ""), photos, titles, art: coverArt ? await load(coverArt) : null, logo, phone: M.d.settings?.contacts?.lead_whatsapp || "", layout });
     const urls = [];
     for (const image of slides) urls.push((await wsApi("POST", `/marketing/posts/${p.id}/creative`, { image })).url);
     await wsApi("PATCH", `/marketing/posts/${p.id}`, { media_urls: urls });
@@ -109,6 +122,7 @@
   const drawable = (p) => (p.format === "post" || p.format === "carousel") && (p.status === "planned" || p.status === "changes");
 
   function calendar(el, d) {
+    M.posts = d.posts;
     if (M.post) { const p = d.posts.find((x) => x.id === M.post); if (p) return postForm(el, d, p); M.post = null; }
     const months = [...new Set(d.posts.map((p) => p.post_date.slice(0, 7)))].sort();
     const now = new Date().toISOString().slice(0, 7);
@@ -447,7 +461,28 @@
         i.url ? h("a", { href: i.url, target: "_blank", rel: "noopener noreferrer", text: "Open link" }) : null,
         can ? h("div", { class: "row", style: "margin-top:10px" }, h("button", { class: "btn small", type: "button", onclick: () => { M.edit = i; draw(el); } }, "Edit"), remove) : null);
     })) : h("div", { class: "card" }, h("p", { text: L.empty }));
-    return h("div", {}, note, add, list, can && tab === "media" ? many(el) : null);
+    return h("div", {}, note, add, list, can && tab === "media" ? [logoCard(el), many(el)] : null);
+  }
+
+  // The logo is kept on the platform, so every image made later can pick it up.
+  function logoCard(el) {
+    const ok = tick("We have permission to use it", false);
+    const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp" });
+    const save = h("button", { class: "btn small", type: "button", onclick: async () => {
+      if (!file.files[0]) return toast("Choose the logo file first");
+      if (!ok.box.checked) return toast("Tick the permission box first");
+      save.disabled = true;
+      try {
+        const pic = await createImageBitmap(file.files[0]);
+        const scale = Math.min(1, 512 / Math.max(pic.width, pic.height));
+        const canvas = h("canvas", { width: Math.round(pic.width * scale), height: Math.round(pic.height * scale) });
+        canvas.getContext("2d").drawImage(pic, 0, 0, canvas.width, canvas.height);
+        await wsApi("POST", "/marketing/media/logo", { image: canvas.toDataURL("image/png").split(",")[1], rights_ok: true });
+        toast("Logo saved");
+        await reload(el);
+      } catch (err) { toast(err.message); save.disabled = false; }
+    } }, "Save logo");
+    return h("div", { class: "card", style: "margin-top:16px" }, h("h3", { text: "Upload your logo" }), field("PNG or JPG file", file), h("div", { style: "margin-top:10px" }, ok.el), h("div", { class: "row", style: "margin-top:12px" }, save));
   }
 
   // Many photos at once: one "Name | https://link" per line.

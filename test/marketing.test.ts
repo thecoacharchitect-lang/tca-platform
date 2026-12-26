@@ -180,3 +180,22 @@ describe("Connected accounts", () => {
     expect(JSON.stringify(r.body)).not.toMatch(/stack/);
   });
 });
+
+describe("Logo file", () => {
+  const PNG = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2));
+  it("is stored on the platform and listed, only as a real PNG with permission", async () => {
+    await module_(true);
+    const stored: string[] = [];
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: any, init: any) => String(url).includes("/storage/v1/object/marketing/") ? (stored.push(init.headers["Content-Type"]), new Response("{}")) : real(url, init));
+    expect((await agency("POST", "/marketing/media/logo", { image: btoa("not a picture"), rights_ok: true })).status).toBe(400);
+    expect((await agency("POST", "/marketing/media/logo", { image: PNG })).status).toBe(400);
+    expect((await api(USER_ID, "POST", "/marketing/media/logo", { image: PNG, rights_ok: true })).status).toBe(403);
+    const made = await agency("POST", "/marketing/media/logo", { image: PNG, rights_ok: true });
+    expect(made.status).toBe(201);
+    expect(made.body.item).toMatchObject({ kind: "logo", rights_ok: true });
+    expect(made.body.item.url).toMatch(/\/public\/marketing\/.+logo-.+\.png$/);
+    expect(stored).toEqual(["image/png"]);
+    vi.unstubAllGlobals();
+  });
+});

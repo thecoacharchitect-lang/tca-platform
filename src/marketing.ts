@@ -145,7 +145,7 @@ export interface MarketingCtx {
   db: Db;
   /** System access, for calendar and lead writes after the checks here. */
   svc: Db;
-  upload: (path: string, jpeg: Uint8Array) => Promise<string>;
+  upload: (path: string, image: Uint8Array, type?: string) => Promise<string>;
   wsId: string;
   userId: string | null;
   method: string;
@@ -230,6 +230,21 @@ export async function marketingRoute(x: MarketingCtx, rest: string[]): Promise<R
     if (row) await x.db.updateWhere("marketing_settings", { workspace_id: x.wsId }, { data, updated_by: x.userId });
     else await x.db.insert("marketing_settings", { workspace_id: x.wsId, data, updated_by: x.userId });
     return json({ settings: data });
+  }
+
+  // A logo file is stored on the platform itself and listed in the library.
+  if (a === "media" && b === "logo" && !c) {
+    if (x.method !== "POST") return fail(405, "Method not allowed");
+    if (!canEditLibrary) return fail(403, x.clientCanEdit ? "You can view this but not change it." : "Your agency takes care of this for you.");
+    const body = (await x.body()) as Row | null;
+    if (body?.rights_ok !== true) return fail(400, "Confirm that you have permission to use the logo");
+    const image = String(body?.image ?? "");
+    let bytes: Uint8Array | undefined;
+    try { if (image.length <= 240_000) bytes = Uint8Array.from(atob(image), (ch) => ch.charCodeAt(0)); } catch { /* not base64 */ }
+    // Only a real PNG goes into the public folder.
+    if (!bytes || bytes.length < 8 || ![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((v, i) => bytes![i] === v)) return fail(400, "Send a PNG logo up to 170 KB");
+    const url = await x.upload(`${x.wsId}/logo-${crypto.randomUUID()}.png`, bytes, "image/png");
+    return json({ item: await x.db.insert("marketing_media", { kind: "logo", title: "Logo", url, rights_ok: true, workspace_id: x.wsId }) }, 201);
   }
 
   if ((a === "items" || a === "media") && !c) {

@@ -181,12 +181,12 @@ const MAX_BODY_RECON = 14 * 1024 * 1024;
 const MAX_BODY_CREATIVE = 3 * 1024 * 1024;
 
 /** Finished creatives go to the public "marketing" bucket: the social networks fetch them by link. */
-async function uploadCreative(env: Env, path: string, jpeg: Uint8Array): Promise<string> {
+async function uploadCreative(env: Env, path: string, image: Uint8Array, type = "image/jpeg"): Promise<string> {
   const base = env.SUPABASE_URL.replace(/\/+$/, "");
   const res = await fetch(`${base}/storage/v1/object/marketing/${path}`, {
     method: "POST",
-    headers: { apikey: env.SUPABASE_SERVICE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}`, "Content-Type": "image/jpeg" },
-    body: jpeg,
+    headers: { apikey: env.SUPABASE_SERVICE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}`, "Content-Type": type },
+    body: image,
   });
   if (!res.ok) throw new DbError("The image could not be stored", 502);
   return `${base}/storage/v1/object/public/marketing/${path}`;
@@ -309,7 +309,7 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
 
   // Marketing module. Comes after the done-for-you check above, so that rule applies to it too.
   if (a === "marketing" && c.actor !== "automation") {
-    return marketingRoute({ db: c.db, svc: c.deps.serviceDb(c.env), upload: (path, jpeg) => uploadCreative(c.env, path, jpeg), wsId: c.wsId, userId: c.userId, method, body: c.body, agency: !!c.agency || (!c.token && c.actor === "agency"), clientCanEdit: wsRow.client_can_edit === true, connections: (req2) => connectionsCall(c.env, c.wsId, req2.action === "connect" ? { ...req2, business: wsRow.name, back: `${(c.env.APP_URL || c.url.origin).replace(/\/+$/, "")}/app?open=connections&ws=${c.wsId}` } : req2) }, rest.slice(1));
+    return marketingRoute({ db: c.db, svc: c.deps.serviceDb(c.env), upload: (path, image, type) => uploadCreative(c.env, path, image, type), wsId: c.wsId, userId: c.userId, method, body: c.body, agency: !!c.agency || (!c.token && c.actor === "agency"), clientCanEdit: wsRow.client_can_edit === true, connections: (req2) => connectionsCall(c.env, c.wsId, req2.action === "connect" ? { ...req2, business: wsRow.name, back: `${(c.env.APP_URL || c.url.origin).replace(/\/+$/, "")}/app?open=connections&ws=${c.wsId}` } : req2) }, rest.slice(1));
   }
 
   // ── Funnels ──
@@ -1067,7 +1067,7 @@ const engine = (env: Env) => ({
   db: defaultDeps.serviceDb(env),
   write: env.ANTHROPIC_API_KEY ? claudeWriter(env.ANTHROPIC_API_KEY) : undefined,
   draw: env.BROWSER ? browserDraw(env.BROWSER) : undefined,
-  upload: (path: string, jpeg: Uint8Array) => uploadCreative(env, path, jpeg),
+  upload: (path: string, image: Uint8Array, type?: string) => uploadCreative(env, path, image, type),
 });
 
 export default {

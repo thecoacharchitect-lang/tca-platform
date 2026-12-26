@@ -83,7 +83,10 @@
   /** The logo in a rounded frame; without one, the business name. */
   function mark(c, k, x, y, s, ink) {
     if (k.logo) {
-      c.save(); c.beginPath(); c.roundRect(x, y, s, s, s / 4); c.clip(); c.drawImage(k.logo, x, y, s, s); c.restore();
+      // The whole logo is shown, never stretched: a wide one sits in the middle of the square.
+      const scale = s / Math.max(k.logo.width, k.logo.height), w = k.logo.width * scale, high = k.logo.height * scale;
+      c.save(); c.beginPath(); c.roundRect(x, y, s, s, s / 4); c.clip();
+      c.fillStyle = "#ffffff"; c.fillRect(x, y, s, s); c.drawImage(k.logo, x + (s - w) / 2, y + (s - high) / 2, w, high); c.restore();
       c.strokeStyle = "#ffffff"; c.lineWidth = 4; c.beginPath(); c.roundRect(x, y, s, s, s / 4); c.stroke();
       return;
     }
@@ -246,12 +249,53 @@
    * The finished slides of one post as JPEG base64 (no "data:" prefix).
    * photos: pictures of this post's own location. logo and phone are the client's.
    */
+  /** The words for each slide after the cover: the slide text, else the caption's lines. */
+  function points(post) {
+    const written = post.slides?.length ? post.slides : post.format === "carousel" ? String(post.caption || "").split(/\n+/) : [];
+    return written.map((t) => String(t).trim()).filter((t) => t && t !== post.title && t !== post.cta).slice(0, 8);
+  }
+
+  // Words too common to say what a picture shows.
+  const PLAIN = new Set("the and for with your their from who what how day days trip visit evening morning city dinner travel group client agent agency plan new sell along near month indian detail dubai sri lanka uae armenia".split(" "));
+  const words = (t) => new Set((String(t || "").toLowerCase().match(/[a-z]{3,}/g) || []).map((w) => w.replace(/s$/, "")).filter((w) => !PLAIN.has(w) && !PLAIN.has(`${w}s`)));
+
+  /** Which picture goes with each line, as positions in "titles". The one whose title shares most words with
+   * the line wins; otherwise the next in turn from "start". A title ending "(detail)" is used only on a match. */
+  function choose(lines, titles, start = 0) {
+    const n = titles.length;
+    const turn = [...titles.keys()].map((i) => (i + (start % n || 0)) % n);
+    const names = titles.map(words);
+    // Between equal matches, one not yet on a slide wins, then the one sharing the most of any words.
+    const every = (t) => new Set(String(t || "").toLowerCase().match(/[a-z]{3,}/g) || []);
+    const taken = new Set();
+    const picked = lines.map((line) => {
+      const said = words(line), all = every(line);
+      let best = -1, top = 0;
+      for (const i of turn) {
+        const shared = [...names[i]].filter((w) => said.has(w)).length;
+        if (!shared) continue;
+        const score = shared * 100 + (taken.has(i) ? 0 : 50) + [...every(titles[i])].filter((w) => all.has(w)).length;
+        if (score > top) { best = i; top = score; }
+      }
+      taken.add(best);
+      return best;
+    });
+    const used = new Set(picked);
+    const spare = turn.filter((i) => !/\(detail\)/i.test(titles[i]));
+    let next = 0;
+    return picked.map((i) => {
+      if (i >= 0) return i;
+      const free = spare.find((x) => !used.has(x)) ?? spare[next++ % spare.length] ?? turn[0];
+      used.add(free);
+      return free;
+    });
+  }
+
   async function make(post, { brand = {}, name, photos = [], titles = [], art = null, logo = null, phone = "", layout = 0 }) {
     if (post.format !== "post" && post.format !== "carousel") throw new Error("only image posts and carousels are made here");
-    const written = post.slides?.length ? post.slides : post.format === "carousel" ? String(post.caption || "").split(/\n+/) : [];
-    const points = written.map((t) => t.trim()).filter((t) => t && t !== post.title && t !== post.cta).slice(0, 8);
-    if (post.format === "carousel" && points.length < 2) throw new Error("write the slide text in the caption, one line per slide, at least two lines");
-    await fonts(brand.fonts, [post.title, post.cta, post.location, name, brand.tagline, ...points].join(" ") || "Aa");
+    const list = points(post);
+    if (post.format === "carousel" && list.length < 2) throw new Error("write the slide text in the caption, one line per slide, at least two lines");
+    await fonts(brand.fonts, [post.title, post.cta, post.location, name, brand.tagline, ...list].join(" ") || "Aa");
     const pics = (await Promise.all(photos.map(picture))).filter(Boolean);
     const [promise, ...services] = String(brand.tagline || "").split("|").map((t) => t.trim());
     const k = { p: palette(brand.colours), name, phone, cta: post.cta || "", tagline: promise || "", services: services.filter(Boolean), kicker: post.location || "", logo: await picture(logo) };
@@ -260,28 +304,23 @@
     if (post.format === "post") {
       // A post about a location always shows that location.
       if (!pics.length && k.kicker) throw new Error(`add photos of ${k.kicker} under Photos and videos first`);
-      if (points.length >= 2) slides = [infographic(k, post.title, points, pics[0])];
+      if (list.length >= 2) slides = [infographic(k, post.title, list, pics[0])];
       else if (pics.length >= 4 && n % 3 === 1) slides = [collage(k, post.title, pics)];
       else if (pics.length) slides = [photoLed(k, post.title, pics[0])];
       else slides = [typography(k, post.title, n % 2 ? k.p.dark : k.p.main, k.kicker)];
     } else {
       // A carousel is one photo per point: without this location's pictures it is not made at all.
       if (!pics.length) throw new Error(`add photos of ${post.location || "this location"} under Photos and videos first`);
-      const total = points.length + 2;
-      // Each point gets the picture named after it, else the next one in turn.
-      const own = (line, i) => {
-        const name = parts(line)[0].toLowerCase();
-        const at = titles.findIndex((t) => String(t || "").toLowerCase().includes(name));
-        return at >= 0 && pics[at] ? pics[at] : pics[i % pics.length];
-      };
+      const total = list.length + 2;
+      // The pictures arrive in slide order: the cover, then one for each line.
       slides = [
         first(k, post.title, pics[0], await picture(art), total),
-        ...points.map((t, i) => point(k, t, own(t, i), i + 1, total)),
+        ...list.map((t, i) => point(k, t, pics[(i + 1) % pics.length], i + 1, total)),
         last(k, post.title, total),
       ];
     }
     return slides.map((el) => el.toDataURL("image/jpeg", 0.92).split(",")[1]);
   }
 
-  window.TCACreative = { make };
+  window.TCACreative = { make, points, choose };
 })();
