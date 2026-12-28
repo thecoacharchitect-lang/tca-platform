@@ -2,6 +2,7 @@
  * Reports for the client dashboard and Keystone's daily ad metrics.
  * Numbers are computed from the workspace's own records for a period.
  */
+import { waitingPosts } from "./calendar";
 import type { Db, Row } from "./db";
 import { validate, ValidationError, type Field } from "./schema";
 
@@ -54,6 +55,7 @@ export async function report(db: Db, workspaceId: string, days = 30, now = new D
     db.select("funnels", ws),
     db.select("metrics_daily", ws, { limit: 5000 }),
   ]);
+  const postsWaiting = (await waitingPosts(db, workspaceId)).length;
 
   const newContacts = contacts.filter((c) => inRange(c));
   const bySource: Record<string, number> = {};
@@ -112,7 +114,7 @@ export async function report(db: Db, workspaceId: string, days = 30, now = new D
       value_accepted: sumBy(periodQuotes.filter((q) => q.status === "accepted"), "total"),
     },
     payments: { paid: paid.length, paid_total: sumBy(paid, "amount"), pending: payments.filter((p) => p.status === "pending").length },
-    approvals: { pending: approvals.filter((a) => a.status === "pending").length, decided: decided.length, avg_hours_to_decide: hours.length ? round(hours.reduce((a, b) => a + b, 0) / hours.length, 1) : null },
+    approvals: { pending: approvals.filter((a) => a.status === "pending").length + postsWaiting, decided: decided.length, avg_hours_to_decide: hours.length ? round(hours.reduce((a, b) => a + b, 0) / hours.length, 1) : null },
     ads: Object.values(ads),
     calls: { total: calls.length, outcomes },
     receivables: await receivables(db, workspaceId, memberships, payments, now),

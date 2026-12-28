@@ -2,6 +2,7 @@
  * The client Telegram bot: links a person's chat to their workspace, sends
  * approvals with one-tap buttons, alerts and the daily summary.
  */
+import { waitingPosts } from "./calendar";
 import type { Db, Row } from "./db";
 import { Approvals, type ApprovalNotifier, type Decision } from "./approvals";
 import type { Outbox } from "./outbox";
@@ -160,7 +161,7 @@ export class TelegramBot implements ApprovalNotifier {
       const [ws] = await this.db.select("workspaces", { id: task.workspace_id }, { limit: 1 });
       if (!ws || ws.status !== "active") continue;
       const text = `<b>${esc(ws.name)}</b>: ${waiting} post${waiting === 1 ? " is" : "s are"} waiting for your approval.`;
-      const buttons = this.appUrl.startsWith("https://") ? [[{ text: "Review on the dashboard", url: this.appUrl }]] : undefined;
+      const buttons = this.appUrl.startsWith("https://") ? [[{ text: "Review on the dashboard", url: `${this.appUrl.replace(/\/+$/, "").replace(/\/app$/, "")}/app?open=approvals` }]] : undefined;
       for (const c of await this.chats(ws.id, ["owner", "approver"])) {
         await this.api.send(c.telegram_chat_id, text, buttons);
         sent++;
@@ -200,7 +201,7 @@ export class TelegramBot implements ApprovalNotifier {
       if (!chats.length) continue;
       const acts = (await this.db.select("activities", { workspace_id: ws.id }, { order: { column: "occurred_at" }, limit: 1000 })).filter((a) => Date.parse(a.occurred_at) >= since);
       const count = (k: string) => acts.filter((a) => a.kind === k).length;
-      const pending = (await this.db.select("approvals", { workspace_id: ws.id, status: "pending" }, { limit: 200 })).length;
+      const pending = (await this.db.select("approvals", { workspace_id: ws.id, status: "pending" }, { limit: 200 })).length + (await waitingPosts(this.db, ws.id)).length;
       const text = [
         `<b>Daily summary · ${esc(ws.name)}</b>`,
         `New leads: ${count("contact.created")}`,

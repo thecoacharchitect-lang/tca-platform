@@ -7,7 +7,8 @@
  *   /keystone/...       Keystone automations writing into a workspace (signed with KEYSTONE_SHARED_SECRET)
  *   /telegram/webhook   the client Telegram bot
  */
-import { TASKS, workRoute } from "./work";
+import { TASKS, workRoute, who, canView, canWork } from "./work";
+import { waitingPosts, postApproval } from "./calendar";
 import { telegramHookSecret, bearer, jwtSub, looksLikeLiveJwt, safeEqual, verifyKeystone } from "./auth";
 import { Approvals, type Decision } from "./approvals";
 import { marketingRoute } from "./marketing";
@@ -336,7 +337,16 @@ async function workspaceRoute(c: Ctx, rest: string[]): Promise<Response> {
 
   // ── Approvals ──
   if (a === "approvals") {
-    if (!b && method === "GET") return json({ items: await approvals().list(c.url.searchParams.get("status") ?? "pending") });
+    if (!b && method === "GET") {
+      const status = c.url.searchParams.get("status") ?? "pending";
+      const items = await approvals().list(status);
+      // People also see what modules hold for their decision. Automations get approval records only.
+      if (status !== "pending" || c.actor === "automation") return json({ items });
+      const w = await who({ db: c.db, wsId: c.wsId, userId: c.userId, agency: !!c.agency || (!c.token && c.actor === "agency") });
+      if (!canView(w, "marketing")) return json({ items });
+      const canDecide = !w.agency && !!c.userId && canWork(w, "marketing");
+      return json({ items: [...items, ...(await waitingPosts(c.db, c.wsId)).map((p) => postApproval(p, canDecide))] });
+    }
     if (!b && method === "POST") {
       if (c.actor !== "automation" && c.token) return fail(403, "Approvals are created by automations");
       return json({ approval: await approvals().create(await c.body()) }, 201);

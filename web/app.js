@@ -204,7 +204,7 @@
       const apCard = h("div", { class: "card" }, h("h3", { style: "margin:0 0 12px", text: isAgency() ? "Waiting for the client's approval" : "Waiting for your approval" }),
         aps.length ? h("div", { style: "display:flex;flex-direction:column;gap:10px" }, aps.slice(0, 3).map((a) => {
           const c = h("div", { class: "item", style: "cursor:default" }, h("div", { class: "kind", text: a.kind }), h("div", { style: "margin-top:4px", text: a.title }),
-            h("div", { class: "row", style: "margin-top:10px" }, isAgency() ? h("span", { class: "muted", style: "font-size:13px", text: "Waiting for the client" }) : h("button", { class: "btn primary small", type: "button", onclick: () => decide(a, "approved", c, undefined, "journey") }, "Approve"), h("button", { class: "btn small", type: "button", onclick: () => go("approvals") }, "Open")));
+            h("div", { class: "row", style: "margin-top:10px" }, isAgency() || (a.post && !a.post.can_decide) ? h("span", { class: "muted", style: "font-size:13px", text: "Waiting for approval" }) : h("button", { class: "btn primary small", type: "button", onclick: () => decide(a, "approved", c, undefined, "journey") }, "Approve"), h("button", { class: "btn small", type: "button", onclick: () => go("approvals") }, "Open")));
           return c;
         })) : h("p", { class: "muted", text: isAgency() ? "Nothing is waiting for the client." : "Nothing is waiting for you." }));
       const hot = people.filter((p) => (p.score ?? 0) > 0 && !p.erased_at).sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, 5);
@@ -332,12 +332,14 @@
         const card = h("div", { class: "card" },
           h("div", { class: "kind", text: a.kind }), h("h3", { style: "margin:6px 0", text: a.title }),
           a.body ? h("p", { class: "muted", style: "white-space:pre-wrap", text: a.body }) : null,
-          a.preview_url && /^https:\/\//.test(a.preview_url) ? h("p", {}, h("a", { href: a.preview_url, target: "_blank", rel: "noopener noreferrer", text: "Open preview" })) : null,
+          a.post ? h("p", {}, a.post.media_urls.map((u, i) => h("a", { href: u, target: "_blank", rel: "noopener noreferrer", style: "margin-right:10px", text: `Open creative ${a.post.media_urls.length > 1 ? i + 1 : ""}` })))
+            : a.preview_url && /^https:\/\//.test(a.preview_url) ? h("p", {}, h("a", { href: a.preview_url, target: "_blank", rel: "noopener noreferrer", text: "Open preview" })) : null,
           note,
-          isAgency() ? h("p", { class: "muted", style: "margin:10px 0 0", text: "Waiting for the client. Approvals are their decision." }) : h("div", { class: "row", style: "margin-top:10px" },
+          isAgency() ? h("p", { class: "muted", style: "margin:10px 0 0", text: "Waiting for the client. Approvals are their decision." })
+            : a.post && !a.post.can_decide ? h("p", { class: "muted", style: "margin:10px 0 0", text: "Someone who works on Marketing has to approve this." }) : h("div", { class: "row", style: "margin-top:10px" },
             h("button", { class: "btn primary small", type: "button", onclick: () => decide(a, "approved", card) }, "Approve"),
             h("button", { class: "btn small", type: "button", onclick: () => { if (note.classList.contains("hidden")) { note.classList.remove("hidden"); note.focus(); } else decide(a, "changes_requested", card, note.value); } }, "Request changes"),
-            h("button", { class: "btn small ghost", type: "button", onclick: () => decide(a, "rejected", card) }, "Reject")));
+            a.post ? null : h("button", { class: "btn small ghost", type: "button", onclick: () => decide(a, "rejected", card) }, "Reject")));
         return card;
       })));
     },
@@ -480,7 +482,9 @@
 
   async function decide(a, decision, card, note, back = "approvals") {
     try {
-      await wsApi("POST", `/approvals/${a.id}/decide`, { decision, note: note || undefined });
+      // A marketing post is decided on the post itself; it has no "reject", only approve or ask for changes.
+      if (a.post) await wsApi("POST", `/marketing/posts/${a.id}/decide`, { decision: decision === "approved" ? "approve" : "changes", note: note || undefined, updated_at: a.post.updated_at || undefined });
+      else await wsApi("POST", `/approvals/${a.id}/decide`, { decision, note: note || undefined });
       card.classList.add("fly");
       setTimeout(() => go(back), 600);
     } catch (err) { toast(err.message); }
@@ -641,7 +645,7 @@
       S.wsList = items;
       if (!items.length) { $("login").classList.remove("hidden"); $("loginMsg").textContent = "Your account isn't linked to a workspace yet. Ask your agency."; return; }
       // Coming back from a Connect sign-in: the same business, straight to its connections.
-      const query = new URLSearchParams(location.search), back = query.get("open") === "connections";
+      const query = new URLSearchParams(location.search), back = query.get("open") === "connections", toApprove = query.get("open") === "approvals";
       if (back) history.replaceState(null, "", "/app");
       const saved = (back && query.get("ws")) || localStorage.getItem("tca.ws");
       S.ws = items.find((w) => w.id === saved) || items[0];
@@ -651,7 +655,7 @@
       $("shell").classList.remove("hidden");
       if (!isTaskUser()) wsApi("GET", "/approvals").then((r) => { S.pending = r.items.length; renderMenu(S.pending); }).catch(() => {});
       if (back) window.TCA.openConnections = true;
-      go(back ? "marketing" : firstView());
+      go(back ? "marketing" : toApprove ? "approvals" : firstView());
       checkTerms();
     } catch (err) { showLogin(); $("loginMsg").textContent = err.message; }
   }

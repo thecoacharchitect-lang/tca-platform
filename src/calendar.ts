@@ -149,6 +149,22 @@ export function overLimit(all: Row[], sending: Row[], quantities: Record<string,
   return [...problems];
 }
 
+/** Marketing posts waiting for the client, shown in the Approvals screen beside everything else. */
+export async function waitingPosts(db: Db, workspaceId: string): Promise<Row[]> {
+  return db.select("marketing_posts", { workspace_id: workspaceId, status: "for_approval" }, { order: { column: "post_date", ascending: true }, limit: 500 });
+}
+
+/** A waiting post in the shape of an approval. It is decided on the post itself, so there is one record of it. */
+export function postApproval(p: Row, canDecide: boolean): Row {
+  const media = (p.media_urls ?? []).filter((u: string) => /^https:\/\//.test(u));
+  return {
+    id: p.id, kind: "post", status: "pending",
+    title: `${p.post_date} · ${POST_FORMATS[p.format as Format] ?? p.format}: ${p.title}`,
+    body: p.caption ?? "", preview_url: media[0] ?? null,
+    post: { media_urls: media, updated_at: p.updated_at ?? null, can_decide: canDecide },
+  };
+}
+
 /** Why a post can't go to the client yet. Empty when it is ready. */
 export function notReady(p: Row): string {
   if (String(p.needs ?? "").trim()) return `still needed: ${p.needs}`;
